@@ -141,8 +141,8 @@ shared/ 不是新的业务后端，也不是可以自由复制类型的占位目
 | 测试位置 | 当前内容 | 适合新增的测试 |
 | --- | --- | --- |
 | app/tests/ | Node 逻辑、Router 结构、静态契约、Expo Web 浏览器流程 | 状态机、UI 组件行为、导航和平台无关逻辑 |
-| 新建 app/.maestro/ 或仓库根 .maestro/ | 当前无原生 E2E | Maestro YAML 用户主流程；由产品仓库团队确定单一位置，避免双处重复 |
-| backend/tests/ | FastAPI、PostgreSQL 隔离 schema、迁移、权限和性能 smoke | API/数据库事实、双账号关系、fixture 建立与只读核验 |
+| 仓库根 .maestro/ | 游客 smoke YAML、Android 预检/运行脚本和本地双账号消息指南；尚无设备执行证据 | Maestro UI 用户主流程与设备诊断产物 |
+| backend/tests/ | FastAPI、PostgreSQL 隔离 schema、迁移、权限和性能 smoke；mobile_message_fixture.py 提供本机开发模式双账号夹具与只读消息核验 | API/数据库事实、双账号关系和 fixture 生命周期；不得让后端 probe 代替 App UI 收发 |
 | web/tests/ | Playwright mocked/live backend 流程与测试媒体 | Web 分析与上传恢复，不用于证明原生 App |
 | cv/tests/ | CV pipeline、模型、事件和算法边界 | 只在 CV 修改时补算法/服务测试，E2E 不替代 CV 正确性分析 |
 | scripts/tests/ | Node 配置读取和服务管理测试 | 只测开发入口、配置验证与进程管理 |

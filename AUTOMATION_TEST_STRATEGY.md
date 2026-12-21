@@ -8,7 +8,7 @@
 
 App 使用 Expo SDK 54、React Native 0.81、Expo Router 和 TypeScript。当前页面覆盖球员首页、训练入口、动态发布、球友搜索、私信、个人资料、活动与视频、球员课程，以及教练工作台、学员、课程、课程体系、日程和教学笔记。后端是 FastAPI 与 PostgreSQL，消息包括 REST 同步、历史、reconcile 和前台 WebSocket 唤醒。
 
-现有测试包括 App Node/TypeScript 逻辑与导航检查、静态契约检查、Expo Web 流程、Web 分析工作台 Playwright，以及后端 API、隔离 PostgreSQL schema、迁移、媒体和权限测试。没有发现 Maestro、Detox、Appium 配置、原生模拟器端到端流程或仓库级 GitHub Actions 工作流。现有测试覆盖了不少业务逻辑，但无法证明真实 Android/iOS 页面操作、系统权限弹窗和原生媒体选择行为可用。
+现有测试包括 App Node/TypeScript 逻辑与导航检查、静态契约检查、Expo Web 流程、Web 分析工作台 Playwright，以及后端 API、隔离 PostgreSQL schema、迁移、媒体和权限测试。已增加根目录 Maestro 游客 smoke 与本地双账号消息 fixture，但尚无 Android 模拟器执行证据；Detox/Appium 配置和仓库级 GitHub Actions workflow 也未发现。现有结果仍无法证明真实 Android/iOS 页面操作、系统权限弹窗和原生媒体选择行为可用。
 
 建议保留现有测试分层，以 Maestro 添加黑盒移动端流程，以只读 API 查询独立核验重要写操作。AI 可协助提出场景、生成 YAML 草稿、分析失败证据和发现覆盖差距。执行结果必须由可重复的 UI 与 API 条件判定。
 
@@ -142,7 +142,7 @@ AI 不单独判定通过/失败，也不在共享服务器上自行探索并执�
 
 ### 下一阶段执行入口
 
-产品仓库的游客 Maestro 基础已在 codex/app-maestro-foundation 分支提交。后续应先复核原生 package 和设备环境，真实执行游客 smoke，再建立隔离 mobile fixture，完成 A 到 B 的文字消息前台收发与服务端核验。后台恢复另设通过门槛。执行细节、检查顺序与阻塞处理见 NEXT_PHASE_EXECUTION_PROMPT.md。
+产品仓库的游客 Maestro 基础与隔离 mobile message fixture 已在 codex/app-mobile-message-fixture 分支提交。本地 PostgreSQL/API fixture 已验证并清理，但 Android 游客 smoke 与双端 UI 尚未执行。下一阶段应先复核可信原生 package 和设备环境，再真实执行游客 smoke、A 到 B 的文字消息前台收发及独立后端核验。后台恢复另设通过门槛。执行细节见 NEXT_PHASE_EXECUTION_PROMPT.md。
 
 ## 10. 首轮交付验收
 
