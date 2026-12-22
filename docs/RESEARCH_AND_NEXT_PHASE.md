@@ -2,11 +2,11 @@
 
 ## 调研范围与可访问性
 
-本轮读取了本机公司 GitLab checkout `kwai-mobile-mirror`，分支 `feat/run-failure-followups`，HEAD `60401be`；Android 客户端 checkout `android-client`，分支 `develop/DEV_14.11.40`，HEAD `ef4523f9`；iOS 客户端 checkout `ios-client`，分支 `develop/DEV_14.11.40`，HEAD `ea875126`。这些是本机实际可读的三个相关仓库，不能据此认定已检索公司全部权限仓库。Mobile Mirror 参考文档、规格、ADR 和测试夹具。Android/iOS 主站只用于盘点测试资产和内部文档入口，没有尝试构建或运行主站测试，也没有拷贝内部实现。
+已读取本机公司 GitLab checkout `kwai-mobile-mirror`，分支 `feat/run-failure-followups`，HEAD `60401be`；Android 客户端 checkout `android-client`，分支 `develop/DEV_14.11.40`，HEAD `ef4523f9`；iOS 客户端 checkout `ios-client`，分支 `develop/DEV_14.11.40`，HEAD `ea875126`。这些是本机实际可读的三个相关仓库，不能据此认定已检索公司全部权限仓库。Mobile Mirror 参考文档、规格、ADR 和测试夹具。Android/iOS 主站只用于盘点测试资产和内部文档入口，没有尝试构建或运行主站测试，也没有拷贝内部实现。
 
 用户提供的 KStack 文档 URL 在当前网络请求中重定向到公司 SSO，当前会话没有可用的 KStack 或企业文档连接器，未能读取正文。没有把文档标题或 URL 推断成技术结论，也没有在仓库记录任何认证材料。后续窗口若具备已登录文档访问，可先核对该文档的实际产品名、版本、权限模型和引用范围，再决定是否补充。
 
-本机 GitLab 还没有供本会话使用的全项目搜索工具。本机 checkout 之外的仓库、远端尚未拉取的更新和访问受限文档不能确认。以下研究对这三个可读 checkout 的具体范围负责，不表示已完成用户全部权限仓库枚举。
+本次也通过 GitLab 项目 API 试查 mobile、mobile-mirror、maestro、appium、uitest、mobile-test 和 airtest，当前请求均返回空列表，连本地已有的镜像也没有命中，无法据此判定用户的成员项目范围。本机 checkout 之外的仓库、远端尚未拉取的更新和访问受限文档不能确认。以下研究对这三个可读 checkout 的具体范围负责，不表示已完成用户全部权限仓库枚举。
 
 ### 主站客户端仓库能确认的事实
 
@@ -22,7 +22,7 @@
 - [Detox](https://github.com/wix/Detox) 和 [React Native 测试文档](https://reactnative.dev/docs/testing-overview)。适合作为 React Native 深度同步、组件行为及原生集成问题的对照。现有逻辑、API 与 Maestro 分层可以先覆盖当前目标。
 - [Midscene](https://github.com/web-infra-dev/midscene)。适合作为无障碍树无法表达具体场景时的视觉定位对照，不自动成为第二个默认 runner。
 
-这些公开项目没有被拷贝进 AutoTest。当前工作区可以执行静态和单元测试，但未因本次调研下载或运行新的公开项目。
+测试仓库只维护自身的脚本和流程。官方 Expo Go 客户端仅用于本机模拟器。
 
 ## Mobile Mirror 的可借鉴设计
 
@@ -40,7 +40,7 @@ Mobile Mirror 把固定 YAML 回归、Agent 入口、设备控制和业务真值
 
 ### 暂不复用的部分
 
-Mobile Mirror 使用 Appium/MirrorService、自有工作台、Agent 工具和证据存储。AutoTest 已选择 Maestro YAML，产品接入仍处于首个设备执行前。迁移整套 Appium provider、Viewer、运行历史数据库、MCP 工具注册框架或双槽调度，会引入第二套设备 owner 和新的运维面。没有出现明确能力缺口前，不移植该实现。
+Mobile Mirror 使用 Appium/MirrorService、自有工作台、Agent 工具和证据存储。AutoTest 已选择 Maestro YAML，iOS 先用 Expo Go 验证页面交互，独立构建另验。迁移整套 Appium provider、Viewer、运行历史数据库、MCP 工具注册框架或双槽调度，会引入第二套设备 owner 和新的运维面。没有出现明确能力缺口前，不移植该实现。
 
 Mobile Mirror 的通用报告、证据 hash、套件 journal 和跨次对照也远超当前首个游客/Messages gate。当前只需要记录 Maestro 现有 JUnit/debug/screenshots、build/hash、设备代号、run_id、verifier 和 teardown 回读。若后续需要多人共享历史报告，再基于真实用法补不可变证据清单与脱敏流程。
 
@@ -53,22 +53,36 @@ Android/iOS 主站测试模块和 KStack/内部自动化接入文档不直接复
 3. PoC 仅允许本地游客页面观察和导航。消息流程写入后端，仍由固定 runner 执行。Agent 不获得数据库凭据、fixture 文件内容或自由调用 API 的能力。
 4. 用当前 fixture 为前台消息做两台设备正向 UI 检查与独立只读 verifier。先验证 B 登录和空会话，再由 A 发一个唯一 run_id，B 确认正文，之后确认仅一条服务端记录及清理完成。后台恢复用新 fixture/new run_id，与前台结果分别报告。
 5. 产品方先确定 Expo 正式 Android applicationId 或 iOS bundleIdentifier、构建配置或可核验来源的 debug build。Google 官方 SDK 包现已安装，但 system-image license 尚未由用户接受，不能创建 AVD。用户在交互终端审阅并决定条款后，再准备设备。先在 iOS Simulator 或 Android AVD 完成单设备游客 smoke，再做双设备消息。安装包的 build origin、内部身份、签名与 API origin 都要留下证据。
-6. 现有 AutoTest 13 项和产品 App 76 项测试可先做静态基线。产品消息静态检查的 async-storage 断言失败继续标为基线缺口，不扩成无关产品代码修改。
+6. AutoTest 回归与产品 App 测试可先做静态基线。产品消息静态检查的 async-storage 断言失败继续标为基线缺口，不扩成无关产品代码修改。
 
 ## 下一阶段执行出口
 
 | 阶段 | 进入条件 | 通过证据 | 失败或阻塞时的状态 |
 | --- | --- | --- | --- |
 | 环境复核 | AutoTest main、产品 checkout 与工具版本可读取 | 版本、工作区状态、flow syntax 和回归记录 | 只记录阻塞，沿用已有后端 probe，不重复无变化的写测试 |
-| 产品身份与 SDK 许可 | 产品方提供 applicationId/配置或来源可信 APK；用户自行审阅并接受所需 Android image license | Expo 配置与 APK 内部 ID 匹配；license 已由用户决定；SDK 安装回读 | 不猜包名、不使用竞赛 Capacitor ID；没有 license 决定则不创建 AVD |
+| iOS Expo Go 游客 | SDK 54、专用 Simulator 和同 checkout 的本地 Metro | 主流程与消息、我的游客提示，JUnit 和截图 | 宿主引导或网络配置异常时留证，独立构建另验 |
+| Android 产品身份与 SDK 许可 | 产品方提供 applicationId/配置或来源可信 APK；用户自行审阅并接受所需 Android image license | Expo 配置与 APK 内部 ID 匹配；license 已由用户决定；SDK 安装回读 | 不猜包名、不使用竞赛 Capacitor ID；没有 license 决定则不创建 AVD |
 | Android AVD 与构建 | 已创建专用 AVD；产品来源可信的 build 可安装 | APK 来源、签名、SHA-256、Android/serial、API origin | 应用或设备条件缺失时留在 Gate 0 |
 | iOS Simulator 与构建 | 已创建专用 Simulator；产品来源可信的 build 可安装 | bundle ID、build 来源、iOS 版本/UDID、API origin、JUnit/截图 | bundle ID、Simulator 或 build 缺失时留在 iOS Gate 0 |
-| 游客固定流程 | 已装可信 APK 的单台专用 AVD | Maestro JUnit、步骤日志和实际截图 | 保留首个失败和产物，再决定有界复跑 |
+| 游客固定流程 | 专用 iOS Simulator 或已装可信 APK 的单台专用 AVD | Maestro JUnit、步骤日志和实际截图 | 保留首个失败和产物，再决定有界复跑 |
 | Agent + Maestro PoC | 交互会话公开工具，宿主审批已生效，游客 smoke 通过 | Agent 真实调用 inspect/run、实际页面断言，退出后 CLI 能接管 | 若 MCP 审批不能在该会话交互完成则标未执行，不降级成 CLI 冒充 AI |
 | 双设备前台消息 | 同 APK 安装在 A/B、fixture health 正常 | 两端 UI 证据、A/B 身份、唯一 DB 记录、teardown 回读 | 发送结果不明时查询，不自动重发；隔离异常 fixture |
 | 后台恢复 | 前台 gate 与清理均通过 | 新 run_id 页面恢复、独立 DB 记录及新 fixture 清理 | 只按观测报告页面恢复，不推断 APNs/FCM 或未收集到的传输方式 |
 
-运行顺序、命令和产品交接问题以 [NEXT_PHASE_EXECUTION_PROMPT.md](../NEXT_PHASE_EXECUTION_PROMPT.md) 为执行入口。验收记录继续放在 [ANDROID_VALIDATION.md](ANDROID_VALIDATION.md)。
+运行顺序、命令和产品交接问题以 [NEXT_PHASE_EXECUTION_PROMPT.md](../NEXT_PHASE_EXECUTION_PROMPT.md) 为执行入口。设备结果分别记录在 [iOS](IOS_VALIDATION.md) 和 [Android](ANDROID_VALIDATION.md)。
+
+## iOS 实测设计与复用范围
+
+| 复查材料 | 在网球 App 上怎样验证 |
+| --- | --- |
+| Mobile Mirror 本地镜像的 iOS 验收、语义操作规格和运行时断言 | 观察后只执行一次操作。转场、弹窗或重新激活后重新读树。空树先记采集失败。登录页标题消失后还必须看到关注提示和去登录按钮，防止把白屏算作成功。 |
+| iOS 主站 KIF 社交页面测试按无障碍标签等待可点击控件，Android 主站将 mock、资源测试、原生框架测试分开 | 在 React Native 层优先用现有语义标签和 testID。用替身验证工具选错设备时能否阻止执行，用模拟器验证真实选择器。两类结果独立记账。 |
+| Expo SDK 54 的项目 manifest 和 iOS 系统弹窗 | Expo Go 的 bundle ID 只能标识宿主。额外核对 Metro projectRoot、SDK、API origin、iOS bundle URL 和 dev 模式；遇到宿主弹窗仅处理已观察的白名单文案。独立构建走原生入口。 |
+| 消息、活动和视频 | B 在聊天页先确认空会话。发消息只点一次，读取 B 页面及独立数据库结果。恢复前记录后台状态，恢复后重新读取页面。视频先测取消选择和权限拒绝，再用受控短片测发布、可见性与删除。 |
+
+Apple XCUIElement 同时提供等待出现、消失及属性变化的接口。Maestro iOS 使用可访问层，现有正反断言可直接表达登录页退出场景。Expo 官方提供匹配 SDK 的 Simulator 客户端，独立 EAS Simulator 构建可用 ios.simulator 配置。当前产品未提供独立构建身份。[Apple XCUIElement](https://developer.apple.com/documentation/xcuiautomation/xcuielement) · [Maestro iOS](https://docs.maestro.dev/platform-support/ios) · [Expo Simulator](https://docs.expo.dev/workflow/ios-simulator/) · [Expo 构建](https://docs.expo.dev/build-reference/simulators/)
+
+复查上游 README 后，保留三种有具体触发条件的对照。原生应用生命周期或设备控制缺口用 Appium XCUITest Driver 对照。若 React Native 异步任务反复造成提前点击，在可控原生构建上对照 Detox 自动同步。视频画布缺少语义节点时才试 Midscene，使用合成帧验证定位，并由既有业务断言裁决。当前没有对这些引擎做性能或稳定性排名。[Appium XCUITest](https://github.com/appium/appium-xcuitest-driver) · [Detox](https://github.com/wix/Detox) · [Midscene](https://github.com/web-infra-dev/midscene)
 
 ## 来源定位
 

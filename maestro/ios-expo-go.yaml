@@ -1,0 +1,30 @@
+appId: host.exp.Exponent
+name: iOS guest navigation via Expo Go SDK 54
+tags:
+  - ios
+  - expo-go
+---
+- runFlow:
+    when:
+      visible: '^(在“Expo Go”中打开？|Open in [“"]Expo Go[”"]\?)$'
+    commands:
+      - tapOn: '^(打开|Open)$'
+- extendedWaitUntil:
+    visible: '^(允许“Expo Go”使用你的位置？|Allow [“"]Expo Go[”"] to use your location\?|Continue|推荐)$'
+    timeout: 90000
+- runFlow:
+    when:
+      visible: '^(允许“Expo Go”使用你的位置？|Allow [“"]Expo Go[”"] to use your location\?)$'
+    commands:
+      - tapOn: '^(不允许|Don[’'']t Allow)$'
+- extendedWaitUntil:
+    visible: '^(Continue|推荐)$'
+    timeout: 30000
+- runFlow:
+    when:
+      visible: '^Continue$'
+    commands:
+      - tapOn: '^Continue$'
+# Expo Go can expose the app tree behind its first-use sheet. Select the default tab first.
+- tapOn: '^推荐$'
+- runFlow: ios-guest-navigation.yaml

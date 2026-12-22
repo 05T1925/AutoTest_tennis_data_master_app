@@ -6,23 +6,24 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| maestro/ | 游客启动及双账号消息 YAML，共七个 flow |
+| maestro/ | Android 游客与双账号消息、iOS 原生与 Expo Go 游客入口及共享步骤 |
 | scripts/ | 游客 smoke 和双设备消息运行器 |
 | adapters/tennis_backend/ | 开发模式夹具、只读核验与跨仓 API 探针，导入产品 API 和 PostgreSQL helper |
 | tests/ | 使用合成输入与 subprocess 替身的运行器回归检查 |
 | docs/AI_TESTING_APPROACH.md | AI 操作、回归和核验方案及来源 |
-| docs/ANDROID_VALIDATION.md | 当前验收记录、Android 准备命令与设备 PoC 接续步骤 |
+| docs/IOS_VALIDATION.md | iOS Simulator 实测、Expo Go 复跑和独立构建入口 |
+| docs/ANDROID_VALIDATION.md | Android 准备命令与设备 PoC 接续步骤 |
 | artifacts/ | 被 Git 忽略的私有日志、JUnit、截图和结果 |
 | NEXT_PHASE_EXECUTION_PROMPT.md | 当前阶段执行任务 |
 | PROJECT_ARCHITECTURE.md | 产品架构与两仓库集成边界 |
 
 本轮迁入的测试资产来自产品分支 codex/app-android-message-flows 的 b6b157f，迁入后以 AutoTest 为维护来源。产品旧副本暂留作迁移基线。当前支持的产品版本包含两处定位约定，分别是验证码输入 login-verification-code 和消息 tab 的 player-messages-tab。
 
-迁入后的七个 flow 已用 Maestro 2.14.0 校验，13 项运行器/API probe 防护测试和独立跨仓 API 探针已通过。Maestro MCP 本地握手与设备枚举已验证。真实 Android 游客启动、AI 设备操作、双端收发及后台恢复仍待执行，详见[验收记录](docs/ANDROID_VALIDATION.md)。
+iOS Simulator 已在 Expo Go SDK 54 上跑通「关注 → 去登录 → 关闭返回 → 消息 → 我的」游客权限检查。独立 iOS 构建、交互式 Agent MCP、Android UI 和双账号收发待实测。既有 API 探针结果见 [Android 验收](docs/ANDROID_VALIDATION.md)。
 
 ## 准备环境
 
-需要 Python 3.11+、Node 22/24、JDK 17、Maestro CLI 2.14.0、Android SDK/Emulator 和专用 PostgreSQL。App 使用 Expo 54 / RN 0.81.5，对应 API 36、Build Tools 36.0.0、NDK 27.1.12297006。
+共用 Node 22/24、JDK 17 和 Maestro CLI 2.14.0。iOS 游客入口需要 Xcode 和专用 Simulator，按 [iOS 运行指南](docs/IOS_VALIDATION.md) 准备 Expo Go、临时网络配置和 Metro。Android 需要 SDK/Emulator，App 使用 Expo 54 / RN 0.81.5，对应 API 36、Build Tools 36.0.0、NDK 27.1.12297006。测试编排使用 Python 3.11+，后端探针和双账号另需专用 PostgreSQL。
 
 从本仓库设置外部产品路径并安装依赖，后端依赖范围继续由产品维护。
 
@@ -38,7 +39,7 @@ Maestro 从官方 2.14.0 release 下载并核对 checksums_sha256.txt，将 bin 
 
 现阶段 App 原生 package 尚未确认。设备构建需取得已确认的 Android applicationId 和可信 debug build 配置。可以独立准备工具。Expo 构建出现包名输入提示时先取消并确认身份。
 
-## 网络与本地构建
+## Android 网络与本地构建
 
 App/Metro 接收 TENNIS_APP_NETWORK_CONFIG，当前产品后端仍从产品 checkout 的 config/network.json 读取配置。这是当前集成限制。
 
@@ -86,12 +87,16 @@ CLI 握手预检不会自动注册工具到 Codex 或其他 AI host。按 Maestr
 
 公司 GitLab、KStack 可访问性及开源工具调研、下一阶段分阶段 gate 见[研究记录](docs/RESEARCH_AND_NEXT_PHASE.md)。
 
-iOS 侧先从 [iOS 验收记录](docs/IOS_VALIDATION.md) 和 scripts/run-ios-smoke.sh 开始。当前入口只要求可信 ios.bundleIdentifier、专用 Simulator 和已安装 build，不把 Android 包名或 10.0.2.2 配置带到 iOS。
+在 [iOS 指南](docs/IOS_VALIDATION.md) 指定的环境下运行。默认入口验证原生产品身份。显式 --expo-go 使用本地 Metro，启动前会结束指定模拟器上的 Expo Go 进程。
+
+~~~bash
+bash scripts/run-ios-smoke.sh "$APP_REPO" --expo-go 8003
+~~~
 
 以下命令在 AutoTest 根目录执行。游客 smoke 使用 ANDROID_SERIAL 指定专用设备并清除该 App 本地状态。
 
 ~~~bash
-maestro check-syntax maestro/android-guest-smoke.yaml maestro/message/*.yaml
+maestro check-syntax maestro/*.yaml maestro/message/*.yaml
 bash scripts/run-android-smoke.sh "$APP_REPO"
 ~~~
 
@@ -142,6 +147,8 @@ result.json 表示 UI 与数据库检查结果，fixture 清理由 serve 进程�
 python -m unittest discover -s tests -v
 python -m py_compile scripts/run-android-message.py adapters/tennis_backend/*.py
 bash -n scripts/run-android-smoke.sh
+bash -n scripts/run-ios-smoke.sh
+node --check scripts/ios-target.cjs
 git diff --check
 ~~~
 

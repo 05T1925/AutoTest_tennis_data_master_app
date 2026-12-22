@@ -1,39 +1,86 @@
-# iOS 跨仓验收与设备接续
+# iOS Simulator 游客验收
 
-本文件记录 Expo App 的 iOS Simulator 自动化入口。产品兼容基线仍为 [b6b157f](https://github.com/annanliannan/tennis_data_master_app/commit/b6b157f315fba9dbb9f25f39eff4bc38b9d913cd)，AutoTest 当前基线由 GitHub main 提交记录确定。
+产品 checkout 为 [b6b157f](https://github.com/annanliannan/tennis_data_master_app/commit/b6b157f315fba9dbb9f25f39eff4bc38b9d913cd)。两个入口共用 [游客页面步骤](../maestro/ios-guest-navigation.yaml)，结果按宿主区分。
 
-## 当前门禁
-
-| 验收层 | 当前结果 |
+| 入口 | 范围和当前证据 |
 | --- | --- |
-| AutoTest iOS 资产 | 已新增 iOS 游客 smoke flow、Simulator runner 和静态编排测试 |
-| 产品 Expo 身份 | 未通过。app.json 没有 ios.bundleIdentifier，app.config.ts 也没有补充，没有可信 EAS project 或可核验来源的 iOS build |
-| iOS Simulator | 未执行。当前没有已确认的 Simulator UDID、已启动设备或已安装产品 build |
-| iOS AI MCP | 未执行。当前 Agent 工具目录没有 Maestro，不能把 CLI 协议检查算作 Agent 操作 |
-| iOS UI | 未执行。没有截图、JUnit、页面树或真实设备断言 |
+| Expo Go | Xcode 27.1，专用 iPhone 17 Simulator，iOS 27.0，Expo Go 54.0.7，Metro 从指定 checkout 加载 SDK 54。仅验证游客交互，本地 API 端口未启动，推荐数据可能显示加载失败。 |
+| 原生 Simulator build | 缺产品 ios.bundleIdentifier 及可核验的 Simulator .app。实际调用默认入口，在设备选择前得到配置错误。未执行独立构建冷启动。 |
+| AI 操作 | CLI 实际读取过页面树。当前 Agent 工具目录未暴露 Maestro MCP，交互式工具调用与 CLI 对照待执行。 |
+| 双账号 | 当前消息 adapter 和 probe 都固定 Android 的 10.0.2.2，登录 flow 还会 clearState。iOS 消息需单独适配，未执行。 |
 
-Android SDK、Android license 和 Android APK 门禁记录在 ANDROID_VALIDATION.md，不转化为 iOS 通过。
+## 2026-12-22 本机执行
 
-## iOS 入口设计
+最终版本用 Maestro 2.14.0 在同一台专用模拟器上连续通过三轮。每轮一个 JUnit 用例，均为 SUCCESS、0 failures。前两轮分别为 27.369 秒和 27.398 秒。第三轮卸载并重新安装同版 Expo Go，观察到定位弹窗并选择拒绝，34.457 秒。耗时取 JUnit testsuite，不含启动模拟器和驱动的全部时间。
 
-- iOS 游客 flow 只覆盖冷启动、首页推荐、关注登录提示、登录页进入和关闭返回。不输入账号、不发写请求。
-- Simulator runner 要求显式 IOS_DEVICE_ID、已启动 Simulator、已解析的 ios.bundleIdentifier、安装在该 Simulator 上的 build、Maestro 2.14.0 和本地 API origin。
-- iOS Simulator 使用 http://127.0.0.1:<port> 或 http://localhost:<port>。Android 的 10.0.2.2 不允许出现在 iOS runner 的解析结果中。
-- 运行产物写入 AutoTest 私有 artifacts/maestro/ios-guest.*，包括 JUnit、截图、debug 输出和命令日志。
+- 进入推荐，确认关注提示尚未出现。切到关注，点击去登录，确认登录网球账户。关闭后同时检查标题消失、关注内容需要登录和去登录按钮出现。
+- 点击 player-messages-tab 核对游客消息提示及去登录按钮。进入我的，核对登录后使用我的页和登录 / 注册按钮。没有输入手机号、获取验证码或提交登录。
+- 每轮保留 login、return、messages、profile 四张 PNG，实际位置为 debug 下的用例目录内 takeScreenshot/。截图中的登录页显示本轮回环 API 地址。未启动服务端，推荐流出现过 Network request failed，验收限定在游客导航和登录拦截。
+- 早期调试三次失败，先后遇到定位弹窗、预设拒绝后弹窗仍在、开发菜单拦截点击。最终入口按树识别定位弹窗，在宿主引导阶段显式点选默认推荐，再执行关注切换。已关闭 Metro 和模拟器，保留专用设备及已安装客户端供后续使用。
+- AutoTest 21 项单测和 10 个 YAML 语法检查通过。产品 TypeScript、网络配置 8 项、App Node 76 项通过。消息静态脚本 21/22，原有 message_send_resilience_static.py 的 async-storage 断言仍失败。
 
-## 执行顺序
+## 本机复跑 Expo Go
 
-1. 产品方确认正式 ios.bundleIdentifier、EAS/build 配置或来源可信的 iOS Simulator build。用 expo config --type public 核对 bundle ID 和 API origin。
-2. 创建或启动专用 iOS Simulator，记录 xcrun simctl list devices 中的 UDID、iOS 版本和设备别名。
-3. 用同一临时网络配置启动 Metro/API，安装同一 build，并记录 App build 来源和摘要。
-4. 从 AutoTest 根目录运行 maestro check-syntax maestro/ios-guest-smoke.yaml。
-5. 设置 IOS_DEVICE_ID 后运行 bash scripts/run-ios-smoke.sh "$APP_REPO"。
-6. 只有游客 flow 通过并确认 MCP 工具在交互式 Agent 会话中可用，才执行 Agent + Maestro MCP PoC。Agent 仍只做游客导航。
+从 AutoTest 根目录执行。使用专用空白 Simulator；本轮创建的设备名为 Tennis-AutoTest-Guest。先查已有 UDID，已安装同版客户端时跳过下载与安装。使用用户目录下已校验的 Maestro 或设置 MAESTRO_BIN 为其他已校验的 2.14.0 路径。
 
-## 后续消息回归
+~~~bash
+export APP_REPO=/absolute/path/to/tennis_data_master_app
+export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
+export MAESTRO_BIN="$HOME/.local/share/maestro/cli-2.14.0/bin/maestro"
+xcrun simctl list devices available
+# 仅首次需要创建，已存在时把 IOS_DEVICE_ID 设为该设备完整 UDID
+# export IOS_DEVICE_ID="$(xcrun simctl create Tennis-AutoTest-Guest com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-0)"
+xcrun simctl bootstatus "$IOS_DEVICE_ID" -b
+~~~
 
-首个 iOS 游客 smoke 通过后，可以复用现有 maestro/message/ flow 和双设备 runner，但要先为 iOS 设备增加显式 serial/UDID 参数、iOS build hash 检查和 xcrun simctl 健康检查。A/B 消息回归仍使用 AutoTest fixture、唯一 run_id、UI 截图/JUnit、只读 API verifier 和独立 teardown。不要把 Android runner 的 adb 检查直接当作 iOS 设备准备。
+核对 [Expo 版本表](https://api.expo.dev/v2/versions) 和 [官方发布](https://github.com/expo/expo-go-releases/releases/tag/Expo-Go-54.0.7) 的 iOS Simulator 压缩包。此版本归档直接包含 Info.plist，需要解压到 .app 目录。以下安装步骤在任一步失败时退出。
 
-## 证据边界
+~~~bash
+(
+  set -eu
+  mkdir -p artifacts
+  stage="$(mktemp -d "$PWD/artifacts/ios-client.XXXXXX")"
+  cd "$stage"
+  curl -fLSs -o expo.tar.gz https://github.com/expo/expo-go-releases/releases/download/Expo-Go-54.0.7/Expo-Go-54.0.7.tar.gz
+  echo 'b290828bdacd87a5bbbcfd193fdea6c446601cfe2bdd3a1cdcf604468f6ac416  expo.tar.gz' | shasum -a 256 -c -
+  mkdir Expo.app
+  tar -xzf expo.tar.gz -C Expo.app
+  xcrun simctl install "$IOS_DEVICE_ID" Expo.app
+)
+~~~
 
-公司 iOS 主站 checkout 中可见 XCTest、KIF 和组件级测试目录，并链接内部自动化测试接入资料。它们证明原生 iOS 测试分层存在，不能证明 Expo App 的 bundle ID、测试账号、设备矩阵或内部平台可直接复用。Mobile Mirror 的 Appium 设备 owner、fixture verifier 和清理原则已在研究记录中对照，当前 iOS runner 继续使用 Maestro，不引入第二套设备控制栈。
+生成私有网络配置，确认 8003 和 18080 为本次测试专用。游客场景可在 API 离线时验证登录拦截。不要把此配置复制到产品目录覆盖已有文件。
+
+~~~bash
+mkdir -p artifacts
+export TENNIS_APP_NETWORK_CONFIG="$(mktemp "$PWD/artifacts/ios-network.XXXXXX")"
+node - <<'JS'
+const fs = require('node:fs');
+const config = JSON.parse(fs.readFileSync(process.env.APP_REPO + '/config/network.example.json'));
+config.app.host = config.backend.host = '127.0.0.1';
+config.backend.port = 18080;
+config.public = { apiBaseUrl: 'http://127.0.0.1:18080', expoPackagerProxyUrl: null };
+fs.writeFileSync(process.env.TENNIS_APP_NETWORK_CONFIG, JSON.stringify(config));
+JS
+printf '%s\n' "$TENNIS_APP_NETWORK_CONFIG"
+(cd "$APP_REPO/app" && CI=1 EXPO_NO_TELEMETRY=1 EXPO_OFFLINE=1 ./node_modules/.bin/expo start --go --localhost --port 8003 --no-dev --minify)
+~~~
+
+第二个终端从 AutoTest 根目录设置相同的 APP_REPO、TENNIS_APP_NETWORK_CONFIG、IOS_DEVICE_ID、JAVA_HOME、MAESTRO_BIN。运行器核验实际 Metro manifest、simctl 的设备和安装包 Info.plist，结束该专用设备上旧的 Expo Go 进程，再打开本机 exp URL。Expo Go 使用宿主 host.exp.Exponent，保留其数据。首次打开时若开发菜单覆盖页面且不出现在无障碍树，先在专用模拟器完成宿主引导，再从头运行，保留失败产物。
+
+~~~bash
+"$MAESTRO_BIN" check-syntax maestro/*.yaml maestro/message/*.yaml
+bash scripts/run-ios-smoke.sh "$APP_REPO" --expo-go 8003
+~~~
+
+结束后停止本轮 Metro，关闭本轮启动的模拟器，删除本轮临时网络配置。保留私有 artifacts/maestro/ios-guest-expo-go.* 下的 target.txt、JUnit、步骤日志与截图。首次调试观察到系统定位弹窗遮住页面，按明确的 Expo Go 文案点拒绝。还观察到开发菜单遮罩下可读到「关注」，点击只关闭了遮罩，随后游客提示断言失败。宿主引导与业务页面分开验收。
+
+## 独立构建入口
+
+取得产品构建配置后，用相同网络文件启动构建和 Metro，核对 Expo public 配置、构建来源、摘要和内置 API origin。安装对应 Simulator .app。默认入口要求 Expo 解析出产品 bundle ID，对指定设备执行清状态启动，仅在本轮专用设备使用。
+
+~~~bash
+bash scripts/run-ios-smoke.sh "$APP_REPO"
+~~~
+
+记录实际构建标识、版本、UDID、runtime、截图与 JUnit。脚本校验当前配置和安装身份，构建来源及其内置网络配置仍需通过构建记录确认。原生结果放在独立的 ios-guest-native.* 目录。

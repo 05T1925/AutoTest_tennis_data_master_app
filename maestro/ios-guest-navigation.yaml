@@ -1,0 +1,38 @@
+appId: ${MAESTRO_IOS_APP_ID}
+name: iOS guest navigation in an open session
+---
+- extendedWaitUntil:
+    visible: '^推荐$'
+    timeout: 60000
+- assertNotVisible: '^关注内容需要登录$'
+- tapOn: '^关注$'
+- extendedWaitUntil:
+    visible: '^关注内容需要登录$'
+    timeout: 8000
+- tapOn: '^去登录$'
+- extendedWaitUntil:
+    visible: '^登录网球账户$'
+    timeout: 8000
+- takeScreenshot: ios-guest-login
+- tapOn: '^关闭登录$'
+- extendedWaitUntil:
+    notVisible: '^登录网球账户$'
+    timeout: 8000
+- extendedWaitUntil:
+    visible: '^关注内容需要登录$'
+    timeout: 8000
+- assertVisible: '^去登录$'
+- takeScreenshot: ios-guest-return
+- tapOn:
+    id: '^player-messages-tab$'
+- extendedWaitUntil:
+    visible: '^登录后可以查看通知、私信和好友消息请求。$'
+    timeout: 8000
+- assertVisible: '^去登录$'
+- takeScreenshot: ios-guest-messages
+- tapOn: '^我的(, .*)?$'
+- extendedWaitUntil:
+    visible: '^登录后使用我的页$'
+    timeout: 8000
+- assertVisible: '^登录 / 注册$'
+- takeScreenshot: ios-guest-profile

@@ -4,11 +4,11 @@
 
 目标是让 AI 根据自然语言任务读取真实 App 页面、操作控件、检查页面状态，并用独立业务查询核验重要操作。消息案例为 A 登录发消息，B 在另一设备收到相同正文，服务端只有一条正确归属的记录。
 
-当前仓库已具备 Android 七个 Maestro flow、iOS 游客 smoke flow、游客与双设备运行器、开发 fixture、只读 verifier 和跨仓 API 探针。Maestro CLI 语法检查、本地 PostgreSQL/API probe 和清理回读已通过。当前 16 项运行器/API/iOS 编排防护单测使用合成输入或 mock，不连接设备。[Android 验收记录](ANDROID_VALIDATION.md)和[iOS 验收记录](IOS_VALIDATION.md)区分这些结果与设备端到端。
+当前仓库已具备 Android 七个 Maestro flow、iOS 原生和 Expo Go 游客入口及共享步骤、游客与双设备运行器、开发 fixture、只读 verifier 和跨仓 API 探针。Maestro CLI 语法检查、本地 PostgreSQL/API probe 和清理回读已通过。当前 21 项运行器/API/iOS 编排防护单测使用合成输入或 mock，不连接设备。[Android 验收记录](ANDROID_VALIDATION.md)和[iOS 验收记录](IOS_VALIDATION.md)区分这些结果与设备端到端。
 
 ## AI 如何操作 App
 
-计划优先使用现有开发窗口中的 AI Agent，通过 Maestro CLI 自带 MCP 连接专用 Android 模拟器。Agent 接收自然语言目标，调用 inspect_screen 读取最新无障碍页面树，结合 take_screenshot 查看界面，再通过 run 执行有界点击、输入、滚动、等待和断言。Maestro 2.14.0 源码中的 InspectScreenTool 和 RunTool 明确提供这些工具，run 支持内联 YAML 或仓库 flow 文件，并要求 device_id。是否能在本项目设备上稳定执行仍需实际验证。[Maestro MCP 源码](https://github.com/mobile-dev-inc/Maestro/tree/cli-2.14.0/maestro-cli/src/main/java/maestro/cli/mcp)
+计划使用现有开发窗口中的 AI Agent，通过 Maestro CLI 自带 MCP 优先连接专用 iOS Simulator，Android AVD 条件满足后沿用同一任务。Agent 接收自然语言目标，调用 inspect_screen 读取最新无障碍页面树，结合 take_screenshot 查看界面，再通过 run 执行有界点击、输入、滚动、等待和断言。Maestro 2.14.0 源码中的 InspectScreenTool 和 RunTool 明确提供这些工具，run 支持内联 YAML 或仓库 flow 文件，并要求 device_id。是否能在本项目设备上稳定执行仍需实际验证。[Maestro MCP 源码](https://github.com/mobile-dev-inc/Maestro/tree/cli-2.14.0/maestro-cli/src/main/java/maestro/cli/mcp)
 
 Agent 在探索时从最新页面树取文案和控件 ID，每次变更页面后重新观察。成功操作路径沉淀为 AutoTest 中可审阅的 YAML，后续日常回归调用固定 flow。定位失败需要保留原失败结果，Agent 提出的修复先作为代码改动审查，再以新 run 验证。消息发送等写操作失败后先查询结果和本地尝试记录，避免自动重发。
 
@@ -20,7 +20,7 @@ AI 的可交付结果包括新增场景、探索操作记录、候选 flow 和�
 
 | 组件 | 本项目用途 | 当前状态与采用条件 |
 | --- | --- | --- |
-| Maestro CLI/YAML | 可访问树定位、模拟器操作、稳定流程回归、JUnit 与失败产物 | 七个 flow 已迁入，本地双端设备验收待执行 |
+| Maestro CLI/YAML | 可访问树定位、模拟器操作、稳定流程回归、JUnit 与失败产物 | iOS Expo Go 游客回放通过，双端设备验收待执行 |
 | Maestro MCP + AI Agent | 自然语言探索、页面观察、即时操作、候选 YAML 生成 | 下一阶段做单设备游客 PoC，记录完整工具调用与实际结果 |
 | Python 编排与 backend adapter | A/B 串行阶段、fixture 边界、只读核验、产物与退出码 | 已迁入 AutoTest，导入指定产品 checkout 的业务模块 |
 | Midscene | 截图视觉定位和自然语言操作的候选方案 | 官方项目提供视觉 Agent 和移动端能力，只有出现无法用可访问语义表达的具体场景时才做受控对照 |
@@ -51,7 +51,7 @@ AutoTest 维护测试行为与适配代码，产品 checkout 提供 App build、
 
 ## 下一阶段实测项目
 
-- 获取可信应用 ID/构建，准备 API 36 AVD 和 Maestro 2.14.0，执行游客 flow。
+- 复用 iOS Expo Go 游客回放，观察登录页关闭前后及消息、我的游客拦截。取得可信应用 ID/构建后再验证独立 iOS 和 Android 入口。
 - 在同一游客任务上执行一次 Agent + Maestro MCP PoC，记录页面观察、工具调用、耗时、模型调用量、误操作与最终断言，确认会话释放后 CLI 可以接管。
 - 连续完成前台双账号消息，再执行独立后台恢复。成功率统计只计真实设备执行。
 

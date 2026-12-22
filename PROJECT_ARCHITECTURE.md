@@ -141,7 +141,7 @@ shared/ 不是新的业务后端，也不是可以自由复制类型的占位目
 | 测试位置 | 当前内容 | 适合新增的测试 |
 | --- | --- | --- |
 | app/tests/ | Node 逻辑、Router 结构、静态契约、Expo Web 浏览器流程 | 状态机、UI 组件行为、导航和平台无关逻辑 |
-| AutoTest 的 maestro/、scripts/、tests/ | 七个 Maestro flow、游客及双设备运行器、独立运行器回归检查 | 新增场景和设备编排优先在 AutoTest 开发，通过 --app-repo 连接产品 checkout |
+| AutoTest 的 maestro/、scripts/、tests/ | Android 与 iOS Maestro flow、游客及双设备运行器、运行器回归检查 | 新增场景和设备编排优先在 AutoTest 开发，通过 --app-repo 连接产品 checkout |
 | AutoTest 的 adapters/tennis_backend/ | 开发模式双账号 fixture 与只读核验，导入产品 API 和 PostgreSQL helper | 本地夹具生命周期与产品版本适配 |
 | 产品 backend/tests/ | FastAPI、PostgreSQL 隔离 helper、迁移、权限和性能 smoke | 业务/API 回归与共享 PostgreSQL helper 继续归产品仓库 |
 | 产品 .maestro/ 与 mobile_message_fixture.py | b6b157f 中的旧测试资产暂留为迁移快照 | 后续测试开发使用 AutoTest，产品集成成熟后再统一处理旧副本 |
@@ -151,6 +151,10 @@ shared/ 不是新的业务后端，也不是可以自由复制类型的占位目
 | docs/development/* | 教练、教学笔记、迁移等模块测试计划/报告 | 每个大业务模块将业务验收标准保持在邻近文档 |
 
 推荐每种事实只由最适合的测试层断言。Maestro 断言屏幕上的导航、输入、反馈和角色可见状态；Backend/API 测试断言授权、数据库状态、幂等和事务；Playwright 测 Web 页面；CV tests 验证算法。不要让 E2E 通过直接 SQL 操作取代产品 API，也不要只靠前端乐观状态断言服务端写入成功。
+
+### iOS 入口
+
+脚本 run-ios-smoke.sh 通过 ios-target.cjs 解析指定 checkout 的公开配置。默认入口检查产品 bundle ID，走 ios-guest-smoke.yaml 清状态启动。显式 --expo-go 入口另查本机 Metro manifest，结束专用模拟器上的旧宿主进程，按 exp URL 打开，走 ios-expo-go.yaml。两者共用 ios-guest-navigation.yaml，并用不同目录存放结果。Expo Go 的 bundle ID 仅属于宿主。
 
 ### 两仓库接入
 
