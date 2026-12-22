@@ -8,16 +8,17 @@
 | --- | --- |
 | maestro/ | 游客启动及双账号消息 YAML，共七个 flow |
 | scripts/ | 游客 smoke 和双设备消息运行器 |
-| adapters/tennis_backend/ | 开发模式夹具与只读核验，导入产品 API 和 PostgreSQL helper |
+| adapters/tennis_backend/ | 开发模式夹具、只读核验与跨仓 API 探针，导入产品 API 和 PostgreSQL helper |
 | tests/ | 使用合成输入与 subprocess 替身的运行器回归检查 |
 | docs/AI_TESTING_APPROACH.md | AI 操作、回归和核验方案及来源 |
+| docs/ANDROID_VALIDATION.md | 当前验收记录、Android 准备命令与设备 PoC 接续步骤 |
 | artifacts/ | 被 Git 忽略的私有日志、JUnit、截图和结果 |
 | NEXT_PHASE_EXECUTION_PROMPT.md | 当前阶段执行任务 |
 | PROJECT_ARCHITECTURE.md | 产品架构与两仓库集成边界 |
 
 本轮迁入的测试资产来自产品分支 codex/app-android-message-flows 的 b6b157f，迁入后以 AutoTest 为维护来源。产品旧副本暂留作迁移基线。当前支持的产品版本包含两处定位约定，分别是验证码输入 login-verification-code 和消息 tab 的 player-messages-tab。
 
-产品侧已有七个 flow 的 Maestro 2.14.0 语法检查及本地 API/PostgreSQL fixture 验证记录。本轮增加十一项运行器回归检查。真实 Android 游客启动、双端收发及后台恢复仍待执行。AI MCP 操作尚待设备 PoC，当前可执行资产为 Maestro YAML 与 Python 编排。
+迁入后的七个 flow 已用 Maestro 2.14.0 校验，十一项运行器测试和独立跨仓 API 探针已通过。Maestro MCP 的本地握手和设备枚举已验证。真实 Android 游客启动、AI 设备操作、双端收发及后台恢复仍待执行，详见[验收记录](docs/ANDROID_VALIDATION.md)。
 
 ## 准备环境
 
@@ -84,7 +85,15 @@ maestro check-syntax maestro/android-guest-smoke.yaml maestro/message/*.yaml
 bash scripts/run-android-smoke.sh "$APP_REPO"
 ~~~
 
-消息 fixture 需要专用本机空库 tennis_mobile_e2e_*。通过私有环境设置 TENNIS_MOBILE_TEST_DSN，显式包含 127.0.0.1、端口、用户和库名，shell 中需移除 PG* 环境变量。保持 API 端口空闲，再启动本仓库入口。
+消息 fixture 需要专用本机空库 tennis_mobile_e2e_*。通过私有环境设置 TENNIS_MOBILE_TEST_DSN，显式包含 127.0.0.1、端口、用户和库名，shell 中需移除 PG* 环境变量。保持 API 端口空闲。
+
+在拉起设备前，可以独立验证两仓库接入。先按上文准备两份网络配置和专用空库，勿提前启动 serve：
+
+~~~bash
+TENNIS_API_ENV=development python adapters/tennis_backend/probe_message_api.py --app-repo "$APP_REPO"
+~~~
+
+探针从本仓库启动一个新 fixture，检查空会话、匿名 401、A 发一次和 B 认证读取，再执行只读 verifier。结束时向自己启动的 fixture 发 SIGTERM，并另开只读连接查询 schema 是否已删除。私有 artifacts/backend/ 下的 result.json 分别记录 api_passed 和 cleanup_passed。探针凭据及媒体临时目录随 fixture 删除。探针只验证 API；设备测试要启动新的 fixture。
 
 ~~~bash
 TENNIS_API_ENV=development python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" serve
@@ -105,12 +114,12 @@ python scripts/run-android-message.py --app-repo "$APP_REPO" "$FIXTURE_FILE" \
 python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" verify "$FIXTURE_FILE"
 ~~~
 
-前台 gate 成功并确认 fixture teardown 后，启动新 fixture。后台验证复用相同 App build 和不同 run_id。
+前台 gate 成功并确认 fixture teardown 后，启动新 fixture。将 FOREGROUND_EVIDENCE 设为前台运行的产物目录，更新 FIXTURE_FILE 为新夹具路径。后台验证复用相同 App build，使用不同 run_id。
 
 ~~~bash
 python scripts/run-android-message.py --app-repo "$APP_REPO" "$FIXTURE_FILE" \
   --a "$ANDROID_SERIAL_A" --b "$ANDROID_SERIAL_B" --background \
-  --foreground-evidence artifacts/maestro/android-message-<foreground-run-id>
+  --foreground-evidence "$FOREGROUND_EVIDENCE"
 ~~~
 
 result.json 表示 UI 与数据库检查结果，fixture 清理由 serve 进程另行完成。用 Ctrl+C 或 SIGTERM 结束服务，确认输出 Teardown verified，临时凭据和媒体目录随之删除。强制退出时只清理本轮登记的 schema 与目录，并独立查询确认。
@@ -121,7 +130,7 @@ result.json 表示 UI 与数据库检查结果，fixture 清理由 serve 进程�
 
 ~~~bash
 python -m unittest discover -s tests -v
-python -m py_compile scripts/run-android-message.py adapters/tennis_backend/mobile_message_fixture.py
+python -m py_compile scripts/run-android-message.py adapters/tennis_backend/*.py
 bash -n scripts/run-android-smoke.sh
 git diff --check
 ~~~
