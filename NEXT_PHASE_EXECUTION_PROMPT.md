@@ -1,6 +1,6 @@
 # 下一阶段执行提示语：首个真实 Android AI PoC
 
-在 AutoTest 主仓继续测试开发，并完成首个 Android AI 设备操作 PoC 和设备回归。读取 AGENTS.md、README.md、PROJECT_ARCHITECTURE.md、AUTOMATION_TEST_STRATEGY.md、docs/AI_TESTING_APPROACH.md、docs/ANDROID_VALIDATION.md 与 docs/RESEARCH_AND_NEXT_PHASE.md。
+在 AutoTest 主仓继续测试开发，并优先完成首个 iOS Simulator 游客回归，再推进 Android AI 设备操作 PoC 和设备回归。读取 AGENTS.md、README.md、PROJECT_ARCHITECTURE.md、AUTOMATION_TEST_STRATEGY.md、docs/AI_TESTING_APPROACH.md、docs/ANDROID_VALIDATION.md、docs/IOS_VALIDATION.md 与 docs/RESEARCH_AND_NEXT_PHASE.md。
 
 测试 flow、运行器、fixture adapter 和验收文档优先在 AutoTest 开发。产品 checkout 作为明确指定的 App/API 来源。产品侧缺陷或必要 testID 另作最小变更。
 
@@ -8,7 +8,7 @@
 
 - AutoTest 当前已推送基线为 b473858，API probe 的独立证据和原始执行结果来自 9dfc0de。开始前确认 main HEAD 与产品 checkout 状态，保留工作区改动。
 - 产品兼容基线为 codex/app-android-message-flows 的 b6b157f，含 login-verification-code 和 player-messages-tab 两处定位支持。
-- AutoTest 已有七个 Maestro flow、游客与双设备运行器、mobile message fixture、跨仓 API probe 和 13 项运行器/API probe 防护测试。
+- AutoTest 已有 Android 七个 Maestro flow、iOS 游客 flow、游客与双设备运行器、mobile message fixture、跨仓 API probe 和 16 项运行器/API probe/iOS 编排防护测试。
 - 9dfc0de 的 probe 已在专用 PostgreSQL 17 空库实际通过。空会话核验/匿名 401、A API 发一次、B 认证读取、只读 verifier、SIGTERM 后 schema 与凭据目录独立清理均通过。run_id 为 6825403a598b，backend-probe client ID 是 API probe 生成，不是 App 发送证据。没有代码或产品基线变化时不要重复 probe。
 - Maestro 2.14.0 官方 CLI 已安装到用户目录并注册到 Codex，七个 YAML 语法通过。当前 Agent 工具目录没有 Maestro 项；此前 `codex exec` 发现 list_devices 后因 `interactive approval is unavailable in exec mode` 取消调用。不是 AI PoC。
 - 官方 Platform 36 r02、Build Tools 36.0.0、Emulator 37.3.10、NDK 27.1.12297006 和 Google APIs arm64-v8a image revision 7 已校验并安装。Hypervisor 检查通过；Android SDK image license 尚未由用户接受，尚未创建 AVD。开始时重新核实 SDK 与 license 状态。
@@ -41,6 +41,15 @@
 2. 取得可信应用 ID 与可安装 build 后构建 App。Metro、Expo config 和本地 API origin 一致。相同 debug build 安装到 A/B，记录 APK SHA-256、Android 版本与设备别名。
 3. 在 AutoTest 根目录运行 Maestro check-syntax maestro/android-guest-smoke.yaml maestro/message/*.yaml。语法结果单独报告。
 4. 选择 A 设备运行 bash scripts/run-android-smoke.sh "$APP_REPO"。保留实际 JUnit/debug/截图/log。失败时定位最早错误后有界重跑。
+
+## Gate 1-iOS：游客 Simulator 回归
+
+1. 复核产品 ios.bundleIdentifier、iOS Simulator UDID、iOS 版本和本地 API origin。产品当前没有可信 bundle ID，不能从 Android 包名或仓库名推断。
+2. 启动专用 Simulator 并安装来源可信的 iOS debug build。确认 xcrun simctl get_app_container 能读取同一个 bundle ID。
+3. 在 AutoTest 根目录运行 maestro check-syntax maestro/ios-guest-smoke.yaml。
+4. 设置 IOS_DEVICE_ID 与 TENNIS_APP_NETWORK_CONFIG 后运行 bash scripts/run-ios-smoke.sh APP_REPO。保存 JUnit、截图、debug 输出和 Simulator 版本。
+5. iOS Simulator 的 API origin 使用 127.0.0.1 或 localhost。不要复用 Android 的 10.0.2.2。
+6. iOS 游客 smoke 通过后，再考虑复用消息 flow。先给运行器增加 iOS UDID、simctl 健康检查和 iOS build hash，再运行双设备消息。
 
 ## Gate 2：Agent + Maestro MCP AI PoC
 

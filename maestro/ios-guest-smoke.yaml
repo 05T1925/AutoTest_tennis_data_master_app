@@ -1,0 +1,26 @@
+appId: \${MAESTRO_IOS_APP_ID}
+name: iOS guest home and login entry
+tags:
+  - smoke
+  - ios
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: deny
+- extendedWaitUntil:
+    visible: '^推荐$'
+    timeout: 30000
+- tapOn: '^关注$'
+- extendedWaitUntil:
+    visible: '^关注内容需要登录$'
+    timeout: 8000
+- tapOn: '^去登录$'
+- extendedWaitUntil:
+    visible: '^登录网球账户$'
+    timeout: 8000
+- takeScreenshot: ios-guest-login
+- tapOn: '^关闭登录$'
+- extendedWaitUntil:
+    visible: '^关注内容需要登录$'
+    timeout: 8000

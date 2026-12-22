@@ -86,6 +86,8 @@ CLI 握手预检不会自动注册工具到 Codex 或其他 AI host。按 Maestr
 
 公司 GitLab、KStack 可访问性及开源工具调研、下一阶段分阶段 gate 见[研究记录](docs/RESEARCH_AND_NEXT_PHASE.md)。
 
+iOS 侧先从 [iOS 验收记录](docs/IOS_VALIDATION.md) 和 scripts/run-ios-smoke.sh 开始。当前入口只要求可信 ios.bundleIdentifier、专用 Simulator 和已安装 build，不把 Android 包名或 10.0.2.2 配置带到 iOS。
+
 以下命令在 AutoTest 根目录执行。游客 smoke 使用 ANDROID_SERIAL 指定专用设备并清除该 App 本地状态。
 
 ~~~bash

@@ -48,11 +48,11 @@ Android/iOS 主站测试模块和 KStack/内部自动化接入文档不直接复
 
 ## 对 AutoTest 路线的调整
 
-1. 继续以 Maestro 2.14.0 做固定 UI 流程，不因公司原生主站使用不同测试层或 Mobile Mirror 使用 Appium 就更换引擎。明确 Appium、Detox 和 Midscene 的触发条件，发生具体能力缺口后做同场景、同构建、同设备对照。
+1. 继续以 Maestro 2.14.0 做固定 UI 流程，不因公司原生主站使用不同测试层或 Mobile Mirror 使用 Appium 就更换引擎。Android 和 iOS 共用游客流程语义，各自使用可信 package/bundle ID、设备健康检查和本地 API origin。明确 Appium、Detox 和 Midscene 的触发条件，发生具体能力缺口后做同场景、同构建、同设备对照。
 2. AI PoC 必须先验证当前交互 Agent 的工具目录确实包含 Maestro，并通过宿主正常交互式审批调用。`codex exec` 中的 `interactive approval is unavailable in exec mode` 是非交互审批阻断。不能通过跳过审批、永久改成自动批准或把协议探针计作设备操作来绕过。
 3. PoC 仅允许本地游客页面观察和导航。消息流程写入后端，仍由固定 runner 执行。Agent 不获得数据库凭据、fixture 文件内容或自由调用 API 的能力。
 4. 用当前 fixture 为前台消息做两台设备正向 UI 检查与独立只读 verifier。先验证 B 登录和空会话，再由 A 发一个唯一 run_id，B 确认正文，之后确认仅一条服务端记录及清理完成。后台恢复用新 fixture/new run_id，与前台结果分别报告。
-5. 产品方先确定 Expo 正式 Android applicationId、构建配置或可核验来源的 debug APK。Google 官方 SDK 包现已安装，但 system-image license 尚未由用户接受，不能创建 AVD。用户在交互终端审阅并决定条款后，再准备设备。最初游客 PoC 可使用一台模拟器；双账号场景才需要两台。安装包的 build origin、内部包名、签名与 API origin 都要留下证据。
+5. 产品方先确定 Expo 正式 Android applicationId 或 iOS bundleIdentifier、构建配置或可核验来源的 debug build。Google 官方 SDK 包现已安装，但 system-image license 尚未由用户接受，不能创建 AVD。用户在交互终端审阅并决定条款后，再准备设备。先在 iOS Simulator 或 Android AVD 完成单设备游客 smoke，再做双设备消息。安装包的 build origin、内部身份、签名与 API origin 都要留下证据。
 6. 现有 AutoTest 13 项和产品 App 76 项测试可先做静态基线。产品消息静态检查的 async-storage 断言失败继续标为基线缺口，不扩成无关产品代码修改。
 
 ## 下一阶段执行出口
@@ -62,6 +62,7 @@ Android/iOS 主站测试模块和 KStack/内部自动化接入文档不直接复
 | 环境复核 | AutoTest main、产品 checkout 与工具版本可读取 | 版本、工作区状态、flow syntax 和回归记录 | 只记录阻塞，沿用已有后端 probe，不重复无变化的写测试 |
 | 产品身份与 SDK 许可 | 产品方提供 applicationId/配置或来源可信 APK；用户自行审阅并接受所需 Android image license | Expo 配置与 APK 内部 ID 匹配；license 已由用户决定；SDK 安装回读 | 不猜包名、不使用竞赛 Capacitor ID；没有 license 决定则不创建 AVD |
 | Android AVD 与构建 | 已创建专用 AVD；产品来源可信的 build 可安装 | APK 来源、签名、SHA-256、Android/serial、API origin | 应用或设备条件缺失时留在 Gate 0 |
+| iOS Simulator 与构建 | 已创建专用 Simulator；产品来源可信的 build 可安装 | bundle ID、build 来源、iOS 版本/UDID、API origin、JUnit/截图 | bundle ID、Simulator 或 build 缺失时留在 iOS Gate 0 |
 | 游客固定流程 | 已装可信 APK 的单台专用 AVD | Maestro JUnit、步骤日志和实际截图 | 保留首个失败和产物，再决定有界复跑 |
 | Agent + Maestro PoC | 交互会话公开工具，宿主审批已生效，游客 smoke 通过 | Agent 真实调用 inspect/run、实际页面断言，退出后 CLI 能接管 | 若 MCP 审批不能在该会话交互完成则标未执行，不降级成 CLI 冒充 AI |
 | 双设备前台消息 | 同 APK 安装在 A/B、fixture health 正常 | 两端 UI 证据、A/B 身份、唯一 DB 记录、teardown 回读 | 发送结果不明时查询，不自动重发；隔离异常 fixture |
