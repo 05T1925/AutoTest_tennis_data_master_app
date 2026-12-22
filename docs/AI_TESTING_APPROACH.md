@@ -4,13 +4,15 @@
 
 目标是让 AI 根据自然语言任务读取真实 App 页面、操作控件、检查页面状态，并用独立业务查询核验重要操作。消息案例为 A 登录发消息，B 在另一设备收到相同正文，服务端只有一条正确归属的记录。
 
-当前仓库已具备七个 Maestro flow、游客与双设备运行器、开发 fixture、只读 verifier 和跨仓 API 探针。已在迁入后重跑 CLI 语法检查，并用产品 b6b157f 完成真实本机 API/PostgreSQL 探针。运行器单测使用 subprocess 替身。[验收记录](ANDROID_VALIDATION.md)区分这些结果与设备端到端。
+当前仓库已具备七个 Maestro flow、游客与双设备运行器、开发 fixture、只读 verifier 和跨仓 API 探针。Maestro CLI 语法检查、本地 PostgreSQL/API probe 和清理回读已通过。当前 13 项运行器/API probe 防护单测使用合成输入或 mock，不连接设备。[验收记录](ANDROID_VALIDATION.md)区分这些结果与设备端到端。
 
 ## AI 如何操作 App
 
 计划优先使用现有开发窗口中的 AI Agent，通过 Maestro CLI 自带 MCP 连接专用 Android 模拟器。Agent 接收自然语言目标，调用 inspect_screen 读取最新无障碍页面树，结合 take_screenshot 查看界面，再通过 run 执行有界点击、输入、滚动、等待和断言。Maestro 2.14.0 源码中的 InspectScreenTool 和 RunTool 明确提供这些工具，run 支持内联 YAML 或仓库 flow 文件，并要求 device_id。是否能在本项目设备上稳定执行仍需实际验证。[Maestro MCP 源码](https://github.com/mobile-dev-inc/Maestro/tree/cli-2.14.0/maestro-cli/src/main/java/maestro/cli/mcp)
 
 Agent 在探索时从最新页面树取文案和控件 ID，每次变更页面后重新观察。成功操作路径沉淀为 AutoTest 中可审阅的 YAML，后续日常回归调用固定 flow。定位失败需要保留原失败结果，Agent 提出的修复先作为代码改动审查，再以新 run 验证。消息发送等写操作失败后先查询结果和本地尝试记录，避免自动重发。
+
+Maestro MCP 是 stdio 服务，须由 AI host 注册后才是 Agent 的可调用工具。CLI initialize、tools/list 和 list_devices 只证明服务及协议可用，不能证明当前 AI host 已暴露工具，更不能证明 Agent 调用过设备。PoC 记录真实工具调用以及 device_id 的本地别名。
 
 AI 的可交付结果包括新增场景、探索操作记录、候选 flow 和失败分析。自动判定通过需要显式 UI 断言及业务核验。消息数据库唯一性检查和 B 的认证历史查询可以独立发现乐观 UI、账号串用或重复写入。
 
@@ -53,4 +55,4 @@ AutoTest 维护测试行为与适配代码，产品 checkout 提供 App build、
 - 在同一游客任务上执行一次 Agent + Maestro MCP PoC，记录页面观察、工具调用、耗时、模型调用量、误操作与最终断言，确认会话释放后 CLI 可以接管。
 - 连续完成前台双账号消息，再执行独立后台恢复。成功率统计只计真实设备执行。
 
-本轮以 Maestro 2.14.0 实测 MCP stdio 初始化、工具查询和设备枚举，当前没有连接的 Android 设备。未调用屏幕观察、截图或设备操作工具，也未配置新的模型服务。下一次用执行窗口现有 Agent 连接同一 MCP 服务，记录设备调用和实际可获得的模型用量。
+本轮核对 Maestro 2.14.0 README 和固定 release 源码中的 McpCommand、InspectScreenTool、TakeScreenshotTool 与 RunTool，也核对 Midscene 和 Appium MCP 官方 README。Maestro stdio preflight 已通过，但本机 AI host 尚未注册，Android 设备数为 0。Agent 设备操作和模型调用量均未实测。

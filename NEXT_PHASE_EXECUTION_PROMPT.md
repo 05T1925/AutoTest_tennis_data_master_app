@@ -1,56 +1,80 @@
-# 下一阶段执行提示语
+# 下一阶段执行提示语：首个真实 Android AI PoC
 
-在 AutoTest_tennis_data_master_app 仓库继续开发，读取 AGENTS.md、README.md、PROJECT_ARCHITECTURE.md、AUTOMATION_TEST_STRATEGY.md 和 docs/AI_TESTING_APPROACH.md。目标是验证跨仓接入并完成首个真实 AI 设备操作 PoC，随后执行现有 Android 回归。所有测试资产优先在 AutoTest 迭代。
+在 AutoTest 主仓继续测试开发，并完成首个 Android AI 设备操作 PoC 和设备回归。读取 AGENTS.md、README.md、PROJECT_ARCHITECTURE.md、AUTOMATION_TEST_STRATEGY.md、docs/AI_TESTING_APPROACH.md 与 docs/ANDROID_VALIDATION.md。
 
-## 工作方式与基线
+测试 flow、运行器、fixture adapter 和验收文档优先在 AutoTest 开发。产品 checkout 作为明确指定的 App/API 来源。产品侧缺陷或必要 testID 另作最小变更。
 
-- 沿用 AutoTest 当前 main，在小步改动验证后正常 commit/push。只有独立功能、并行开发或需隔离评审时建分支，同一工作项的多个提交复用分支。
-- 产品兼容基线为 codex/app-android-message-flows 的 b6b157f，包含 login-verification-code 和 player-messages-tab 两处定位支持。检查指定产品 checkout 的实际 HEAD，不自动切换或覆盖用户工作。
-- AutoTest 已有 maestro/ 下七个 flow、scripts/ 下游客及双设备运行器、adapters/tennis_backend/ 下 mobile fixture，以及 tests/ 下十一项编排回归检查。
-- 产品阶段已有 Maestro 2.14.0 七个 flow 语法通过记录和本地 PostgreSQL/API 验证。迁移后的设备与数据库集成尚需实测。Android 游客启动、前台消息和后台恢复均未运行。
-- 产品 app.json/app.config.ts 和已检查发布分支中未找到可信 Android package。之前本机 SDK 只有 API 30，缺 Emulator/API 36 镜像和连接设备。开始前重新检查实际工具状态。
-- 当前 AI 操作方案为现有 Agent 经 Maestro MCP 观察页面并执行操作，成功路径固化为 YAML。模型 endpoint 和 MCP 客户端配置待确认，不能宣称已接入。
+## 已完成基线
 
-## 1. 先验证两仓库接入
+- AutoTest 最新基线为 9dfc0de。开始前确认 main HEAD 与产品 checkout 状态，保留工作区改动。
+- 产品兼容基线为 codex/app-android-message-flows 的 b6b157f，含 login-verification-code 和 player-messages-tab 两处定位支持。
+- AutoTest 已有七个 Maestro flow、游客与双设备运行器、mobile message fixture、跨仓 API probe 和 13 项运行器/API probe 防护测试。
+- 9dfc0de 的 probe 已在专用 PostgreSQL 17 空库实际通过。空会话核验/匿名 401、A API 发一次、B 认证读取、只读 verifier、SIGTERM 后 schema 与凭据目录独立清理均通过。run_id 为 6825403a598b，backend-probe client ID 是 API probe 生成，不是 App 发送证据。没有代码或产品基线变化时不要重复 probe。
+- Maestro 2.14.0 官方 CLI 已校验，七个 YAML 语法通过。MCP stdio initialize、tools/list、list_devices 通过，但 Android 连接设备数为 0。Agent 没有调用屏幕工具，协议预检不是 AI PoC。
+- Expo App 没有可信 applicationId 或可验证来源的 APK。竞赛分支里的 Capacitor 包名属于另一 App，不能拿来用。本机上一轮只有 API 30，下载 Google 组件超时，Emulator/API 36/两台 AVD 未就绪。开始时重新核实。
+- 一项既有产品消息静态断言因缺少 async-storage 字符串失败，代码没有改动。重跑时记录基线，不扩大到无关产品修复。
 
-1. 检查 AutoTest 和产品 checkout 的 HEAD、远端及工作区。设置 APP_REPO，使用 AutoTest README 的命令，所有产物写 artifacts/。
-2. 安装或复用 Python 3.11+ 独立环境，按产品 backend/requirements.txt 安装依赖。运行十一项 unittest、两个 Python 入口的 --help、Python 编译、Bash 语法和 git diff --check。
-3. 使用专用本机 PostgreSQL 和空库、开发环境、私有 TENNIS_MOBILE_TEST_DSN 启动 AutoTest adapter。它从 --app-repo 导入产品 API/helper。禁止改用产品旧 fixture 入口来掩盖迁移问题。
-4. 本轮独立运行一个后端 probe，验证空会话 verify 失败、匿名 API 401、A API 发一次消息、B 认证 API 读取、只读 verify 成功、SIGTERM 清理与 schema 独立回读。报告标记为后端集成验证。
-5. 核对 App 临时网络配置与产品 config/network.json 的 backend host/port、public.apiBaseUrl 一致。产品后端目前固定读取其 config/network.json，优先隔离 checkout 并保留原文件。
-6. 若出现适配问题只修改 AutoTest adapter/runner。业务缺陷需要产品修改时记录最小 diff 与对应测试，先解释产品侧影响。
+## 工作方式
 
-## 2. 准备可信 Android 环境
+- 小步修改沿用 AutoTest 当前 main，验证后追加 commit 和正常 push。
+- 独立功能、并行工作或需隔离评审才建分支。同一工作项的多个 commit 复用同一分支。
+- author 和 committer 使用 05T1925 对应的 GitHub noreply 身份。
+- 不重写 main 历史、不因每个 commit 新建分支、不强推。
 
-1. 检查 JDK 17、Maestro 2.14.0、Android SDK/Emulator、API 36 系统镜像和两台专用 AVD。已知缺工具时可使用官方可核验发布物准备用户态工具与专用 AVD，记录版本和下载校验，不调用公司私有预制镜像。
-2. 搜索已有构建/发布证据取得 applicationId。没有可信 ID 时准确报告这一项需要产品方决定，继续完成工具与适配检查。不得从仓库名猜测并写进产品发布配置。
-3. 从可信配置构建可安装 debug APK，保持 App 和 Metro 使用相同临时 API 配置，将相同 APK 安装到两台 AVD。任何 adb 或 Maestro 命令显式指定 serial。
-4. 从 AutoTest 运行七个 flow 的官方 CLI check-syntax，随后执行游客 smoke。保留 JUnit/debug/截图与准确版本。
+## Gate 0：应用身份和设备环境
 
-## 3. 单设备 AI Agent + Maestro MCP PoC
+1. 核对 AutoTest HEAD、产品 checkout HEAD、远端、工作区状态，设置 APP_REPO。所有测试 flow、运行器、产物和文档改动留在 AutoTest。
+2. 复核产品 app.json、app.config.ts、release branch/tag、原生目录与可验证构建记录。现有证据未发现 Expo Android ID。请产品负责人提供准确 applicationId 与构建配置，或提供来源可信的可安装 debug APK。不能猜包名、借用 Capacitor ID，也不能只凭文件名确认 APK 来源。
+3. 若收到 APK，用 apkanalyzer manifest application-id 或 aapt dump badging 读取内部 package，并核对产品方 build 来源、API origin 和签名。ID/来源不匹配则停止设备验收。
+4. 重查 JDK 17、Maestro 2.14.0、adb、sdkmanager、Emulator、API 36 image、Build Tools 36、NDK 27.1.12297006。准备缺失组件时使用可验证的发布来源，记录来源、版本、校验值和 source.properties。遇到下载失败后记录失败 host 和错误，再选择可用且可核验的安装路径继续。
+5. Apple Silicon 用 arm64 Android 36 Google APIs image，Intel 用 x86_64。准备 A/B 两台专用 AVD，启动后从 adb devices -l 确认 serial。所有 adb 和 Maestro 设备命令明确指定设备。
+6. 按 AutoTest README 设置两份一致的本地网络配置。不能覆盖已存在的 config/network.json。API 在宿主机只绑定 127.0.0.1:18080，模拟器用 10.0.2.2:18080。
 
-1. 查阅固定 2.14.0 版本的官方 MCP 启动与工具文档。复用当前执行窗口已可用的 AI，不创建新外部账号或猜 API key。
-2. 目标任务为“游客打开关注页、进入登录页、关闭并返回”。只操作专用模拟器上的本地 App。
-3. 显式连接该 device_id，先 inspect_screen 读取页面树，必要时 take_screenshot，再用 run 进行有界 tap/input/wait/assert。页面变化后重新观察，selector 来自实际页面树。
-4. 不同时运行 MCP 和 CLI 控制同一设备。PoC 结束释放 MCP 对该设备的执行上下文，再用 CLI 回放相同游客 flow。
-5. 保留脱敏工具调用记录、观察、动作、断言结果、耗时和实际可获得的模型调用量。模型服务或设备不可用时标为未运行，不能用人工写 YAML 的结果冒充 AI 设备操作。
-6. 只在观察证实存在具体视觉定位缺口时，新增一个同目标的 Midscene 对照实验。沿用相同设备、build、目标和验收标准，记录耗时、定位成功率、误操作与成本，避免同时引入多个执行器。
+如 applicationId/APK 仍未取得或 Android SDK 组件下载仍受网络阻塞，完成不依赖设备的回归与文档更新后停止设备步骤。在 docs/ANDROID_VALIDATION.md 记录所需应用身份、精确依赖/网络阻塞和本轮完成检查。不把 API probe、YAML 语法或静态测试说成设备通过。
 
-## 4. 真实双账号消息回归
+## Gate 1：游客 UI 和 CLI 回归
 
-1. 新启动独立 fixture。使用 AutoTest scripts/run-android-message.py --app-repo 指定产品路径，传入两台不同 serial。运行器检查 APK 哈希和 API 配置。
-2. 前台分段 B 就绪、A 发送、B 接收，A UI 只发 mobile-e2e-<run_id> 一次。自动调用本仓库 verifier，核验 sender、conversation、完整正文、成员与唯一记录。
-3. 客户端消息键前缀只作约定检查。实际 UI 发送和 B 收到必须有两端操作/截图/JUnit 证据，数据库唯一记录单独核验。
-4. 停止 fixture 并核对 schema 和临时文件确实清理。result.json 当前表示 UI/DB gate，清理需独立记录，不能从 passed 字段推断。
-5. 前台稳定且清理确认后用新 fixture 验后台恢复。同一 build、不同 run_id，恢复 B 使用 stopApp:false。若要声明保留原进程，额外记录并比对后台前后 PID，记录 Android 实际进程状态；若进程被 OS 回收则归为重启恢复。
-6. UI 恢复后按唯一正文和 DB 核验。没有传输诊断时只报告功能恢复结果，APNs/FCM 尚未实现。
+1. 运行 13 项 AutoTest unittest、三个 Python 入口的 --help、Python compile、Bash syntax、产品 TypeScript 与相关 App 检查。既有消息静态断言失败单独记录。
+2. 取得可信应用 ID 与可安装 build 后构建 App。Metro、Expo config 和本地 API origin 一致。相同 debug build 安装到 A/B，记录 APK SHA-256、Android 版本与设备别名。
+3. 在 AutoTest 根目录运行 Maestro check-syntax maestro/android-guest-smoke.yaml maestro/message/*.yaml。语法结果单独报告。
+4. 选择 A 设备运行 bash scripts/run-android-smoke.sh "$APP_REPO"。保留实际 JUnit/debug/截图/log。失败时定位最早错误后有界重跑。
 
-## 5. 验收与交付
+## Gate 2：Agent + Maestro MCP AI PoC
 
-- 分开报告运行器 unit test、Maestro syntax、跨仓后端 probe、游客设备回归、AI MCP 设备操作、双端前台和后台恢复。
-- 两仓库 commit、产品 build、Android OS、设备别名、run_id、截图/日志/JUnit 和清理结果必须可追踪。截图/层级树可能含合成凭据，私有产物分享前脱敏。
-- 敏感输入仅从私有环境与临时文件传入，不进 Git。测试只使用专用本机数据与模拟器。
-- 本阶段不扩大到 Post、视频、教练业务或云 CI。完成前台设备 gate 后再决定下一业务场景。
-- 用 GitHub 账号 05T1925 的 noreply 身份提交 AutoTest 当前分支并正常 push，提供可点击 commit 链接。产品仅在必要时追加最小 testID/缺陷改动，并按工作项统一处理。
+Maestro 2.14.0 MCP 通过 stdio 提供 list_devices、inspect_screen、take_screenshot 与 run。AI host 需要预先注册 server 才会向当前 Agent 暴露这些工具。单独跑 CLI initialize/tools/list/list_devices 不代表 Agent 会话已接入。[官方 MCP 接入文档](https://docs.maestro.dev/get-started/maestro-mcp)
 
-若原生 ID 或设备阻塞，完成可以独立验证的适配和工具工作，准确列出阻塞与已完成产物。已有后端 probe、CLI syntax 或 unit test 不计作 Android UI 通过。
+1. 在本机 AI host 注册绝对路径命令 maestro mcp --no-viewer --working-dir <AutoTest 根目录>，向子进程提供 JDK 17 和 Android SDK 环境，再重载 host。不要把用户目录中的私有 MCP 配置提交到 Git。
+2. 先确认当前 Agent tool list 中真的有 Maestro 的 list_devices、inspect_screen、take_screenshot 和 run。若运行平台不能提供此 stdio server 给 Agent，AI PoC 标记未执行，不用人工 CLI 操作冒充。
+3. Gate 1 游客 smoke 通过后，给 Agent 一个专用空白 AVD。目标仅为游客打开关注、进入登录页、关闭后返回，不输入账号、不发写请求。
+4. Agent 先 list_devices，选择一个真实 device_id。每次操作前后用 inspect_screen 读取最新无障碍树。只有树无法表达状态时才截图。selector 必须来自实际页面，不生成虚构文案。
+5. 用 MCP run 执行小步点击和有界页面断言。页面变化后重新观察。PoC 操作轨迹、工具名、设备别名、断言、耗时和截图存私有 artifacts。模型用量若 host 不提供则写 unavailable。
+6. 结束 MCP host/session，确认该设备释放，再用 Maestro CLI 回放相同游客 YAML。记录 Agent 与 CLI 的分开结果。同一设备任何时候只由一个 runner 控制。
+7. 仅在发现具体现有无障碍语义无法完成的步骤时，评估 Midscene 视觉对照。沿用同一场景，不让两个执行器并发控制设备。
+
+若 Gate 0/1 被阻塞，先完成 AI host 的本地配置说明和 MCP tools/list 协议证据，但明确 AI 没有操作设备。
+
+## Gate 3：前台双账号消息
+
+1. API probe 已通过。若 AutoTest adapter 或产品兼容基线没有变化，不重复它。若变化，先从 docs/ANDROID_VALIDATION.md 的专用空库步骤复核。
+2. 使用 AutoTest adapters/tennis_backend/mobile_message_fixture.py，禁止调用产品旧 fixture 入口。使用专用本机空 PostgreSQL 库、私有 TENNIS_MOBILE_TEST_DSN、TENNIS_API_ENV=development。确认 /health 为 development/database=ok。
+3. 启动新 fixture，私下读取其 fixture 路径和合成账号。凭据不能写进 flow、repo、MCP 持久对话或普通 log。
+4. 在两台不同 serial 上运行 python scripts/run-android-message.py --app-repo "$APP_REPO" "$FIXTURE_FILE" --a "$ANDROID_SERIAL_A" --b "$ANDROID_SERIAL_B"。
+5. 流程按 B 就绪、A 真实 UI 发一次唯一 run_id 消息、B 前台接收、只读 verifier 顺序执行。失败不自动重发。
+6. UI 发送/接收截图和 JUnit、API/数据库唯一记录分别提供证据。client ID 前缀只是约定检查，不能代替 UI 证据。
+7. 停止 fixture，确认输出 Teardown verified，并独立查询 schema 与临时目录已清理。
+
+## Gate 4：后台恢复
+
+只在 Gate 3 通过且清理成功后执行。启动新 fixture 和新 run_id，复用相同 APK。
+
+1. 用 --background --foreground-evidence 指向已通过的前台产物目录。
+2. B 打开聊天，转后台；A UI 发一条新 run 消息；B 返回并检查正文；verifier 确认唯一数据库记录。
+3. flow 的 stopApp:false 表示 Maestro 不主动停止 App。若报告同一进程恢复，要比较后台前后真实 PID 和进程状态。PID 改变或被 OS 回收归类为重新启动恢复。
+4. 只报告可观测的页面恢复。没有传输诊断时不声称由 WebSocket/REST 触发，APNs/FCM 尚未实现。
+5. 新 fixture 结束后独立核对 schema 与临时目录清理。
+
+## 交付
+
+在 docs/ANDROID_VALIDATION.md 增量更新结果，分开列出 AutoTest unit、产品基线检查、Maestro syntax、游客真实设备、AI MCP 工具是否被 Agent 实际调用、双端 UI、后端 verifier 和清理验证。记录两个 repo commit、build/hash、Android 版本、设备别名、run_id 和私有 artifact 路径。截图/树可能包含合成手机号，分享前脱敏。
+
+只做真实证据支持的范围。任一设备条件缺失时完成其他独立检查并写明阻塞。已有 API probe、MCP stdio 握手和 check-syntax 不是 Android E2E 成功。

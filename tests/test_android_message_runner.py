@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -14,6 +15,13 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("message_runner", ROOT / "scripts/run-android-message.py")
 runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
+
+sys.path.insert(0, str(ROOT / "adapters/tennis_backend"))
+PROBE_SPEC = importlib.util.spec_from_file_location(
+    "message_api_probe", ROOT / "adapters/tennis_backend/probe_message_api.py"
+)
+probe = importlib.util.module_from_spec(PROBE_SPEC)
+PROBE_SPEC.loader.exec_module(probe)
 
 
 class MessageRunnerTest(unittest.TestCase):
@@ -124,6 +132,56 @@ class MessageRunnerTest(unittest.TestCase):
         flow = (ROOT / "maestro/message/b-restore.yaml").read_text()
         self.assertIn("stopApp: false", flow)
         self.assertNotIn("clearState: true", flow)
+
+    def test_api_probe_send_uses_one_http_attempt(self):
+        with patch.object(probe.http.client, "HTTPConnection") as factory:
+            response = factory.return_value.getresponse.return_value
+            response.status = 201
+            response.read.return_value = b'{"ok":true}'
+            result = probe.request(
+                18080,
+                "POST",
+                "/send",
+                201,
+                payload={"id": "run-once"},
+                token="private",
+            )
+            self.assertEqual(result, {"ok": True})
+            factory.assert_called_once_with("127.0.0.1", 18080, timeout=5)
+            factory.return_value.request.assert_called_once()
+            self.assertEqual(factory.return_value.request.call_args.args[0:2], ("POST", "/send"))
+            self.assertIn("Bearer private", factory.return_value.request.call_args.args[3].values())
+            factory.return_value.close.assert_called_once()
+
+    def test_api_probe_rejects_mismatched_or_remote_network_config(self):
+        app_repo = self.root / "probe-product"
+        config_dir = app_repo / "config"
+        config_dir.mkdir(parents=True)
+        backend_config = {
+            "backend": {"host": "127.0.0.1", "port": 18080},
+            "public": {"apiBaseUrl": "http://10.0.2.2:18080"},
+        }
+        (config_dir / "network.json").write_text(json.dumps(backend_config))
+        with patch.dict("os.environ", {"TENNIS_APP_NETWORK_CONFIG": str(self.network)}):
+            self.network.write_text(json.dumps(backend_config))
+            self.assertEqual(probe.network_port(app_repo), 18080)
+            for invalid in [
+                {
+                    "backend": {"host": "0.0.0.0", "port": 18080},
+                    "public": {"apiBaseUrl": "http://10.0.2.2:18080"},
+                },
+                {
+                    "backend": {"host": "127.0.0.1", "port": 18081},
+                    "public": {"apiBaseUrl": "http://10.0.2.2:18081"},
+                },
+                {
+                    "backend": {"host": "127.0.0.1", "port": 18080},
+                    "public": {"apiBaseUrl": "https://api.example.invalid"},
+                },
+            ]:
+                self.network.write_text(json.dumps(invalid))
+                with self.assertRaises(probe.FixtureError):
+                    probe.network_port(app_repo)
 
     def test_stages_serial_and_artifacts_owned_by_autotest(self):
         self.simulate_run()

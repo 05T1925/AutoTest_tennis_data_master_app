@@ -18,7 +18,7 @@
 
 本轮迁入的测试资产来自产品分支 codex/app-android-message-flows 的 b6b157f，迁入后以 AutoTest 为维护来源。产品旧副本暂留作迁移基线。当前支持的产品版本包含两处定位约定，分别是验证码输入 login-verification-code 和消息 tab 的 player-messages-tab。
 
-迁入后的七个 flow 已用 Maestro 2.14.0 校验，十一项运行器测试和独立跨仓 API 探针已通过。Maestro MCP 的本地握手和设备枚举已验证。真实 Android 游客启动、AI 设备操作、双端收发及后台恢复仍待执行，详见[验收记录](docs/ANDROID_VALIDATION.md)。
+迁入后的七个 flow 已用 Maestro 2.14.0 校验，13 项运行器/API probe 防护测试和独立跨仓 API 探针已通过。Maestro MCP 本地握手与设备枚举已验证。真实 Android 游客启动、AI 设备操作、双端收发及后台恢复仍待执行，详见[验收记录](docs/ANDROID_VALIDATION.md)。
 
 ## 准备环境
 
@@ -75,6 +75,12 @@ cp -n "$TENNIS_APP_NETWORK_CONFIG" "$APP_REPO/config/network.json"
 ~~~bash
 adb -s "$ANDROID_SERIAL_B" install -r "$APP_REPO/app/android/app/build/outputs/apk/debug/app-debug.apk"
 ~~~
+
+## AI host 中启用 Maestro MCP
+
+CLI 握手预检不会自动注册工具到 Codex 或其他 AI host。按 Maestro 2.14.0 官方 [MCP setup](https://docs.maestro.dev/get-started/maestro-mcp) 在本机 host 设置中注册 stdio server。command 指向已校验安装目录中的 maestro 绝对路径，args 使用 mcp、--no-viewer 和 --working-dir 加 AutoTest 绝对路径。env 提供 JAVA_HOME、ANDROID_HOME 及 platform-tools/emulator PATH。重载 host 后确认 Agent 工具目录出现 list_devices、inspect_screen、take_screenshot 和 run。用户 home 下的 MCP 配置不要提交到仓库。
+
+若 Agent 工具目录没有这些工具，host 尚未把 Maestro MCP 提供给 Agent。完成注册和重载后再执行 AI PoC。
 
 ## 从 AutoTest 执行
 
