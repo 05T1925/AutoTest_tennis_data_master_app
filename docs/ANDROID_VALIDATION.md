@@ -1,6 +1,6 @@
 # Android 跨仓验收与设备接续
 
-产品兼容基线为 [b6b157f](https://github.com/annanliannan/tennis_data_master_app/commit/b6b157f315fba9dbb9f25f39eff4bc38b9d913cd)。AutoTest 验证提交为 [9dfc0de](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/9dfc0de395ed8c2f0c8fe5de09d6bf01ee3b0c01)。产品 checkout 的两个定位 ID 已核对；没有改动产品代码或发布配置。
+产品兼容基线为 [b6b157f](https://github.com/annanliannan/tennis_data_master_app/commit/b6b157f315fba9dbb9f25f39eff4bc38b9d913cd)。API probe 的原始执行与证据提交为 [9dfc0de](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/9dfc0de395ed8c2f0c8fe5de09d6bf01ee3b0c01)，本轮 AutoTest 测试与交接文档提交为 [976877d](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/976877d22123a7f55fc3a5056a7a20356d0ac431)。产品 checkout 的两个定位 ID 已核对；没有改动产品代码或发布配置。
 
 | 验收层 | 本次结果 |
 | --- | --- |

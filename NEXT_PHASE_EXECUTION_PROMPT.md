@@ -6,7 +6,7 @@
 
 ## 已完成基线
 
-- AutoTest 最新基线为 9dfc0de。开始前确认 main HEAD 与产品 checkout 状态，保留工作区改动。
+- AutoTest 当前已推送基线为 976877d，API probe 的独立证据和原始执行结果来自 9dfc0de。开始前确认 main HEAD 与产品 checkout 状态，保留工作区改动。
 - 产品兼容基线为 codex/app-android-message-flows 的 b6b157f，含 login-verification-code 和 player-messages-tab 两处定位支持。
 - AutoTest 已有七个 Maestro flow、游客与双设备运行器、mobile message fixture、跨仓 API probe 和 13 项运行器/API probe 防护测试。
 - 9dfc0de 的 probe 已在专用 PostgreSQL 17 空库实际通过。空会话核验/匿名 401、A API 发一次、B 认证读取、只读 verifier、SIGTERM 后 schema 与凭据目录独立清理均通过。run_id 为 6825403a598b，backend-probe client ID 是 API probe 生成，不是 App 发送证据。没有代码或产品基线变化时不要重复 probe。
