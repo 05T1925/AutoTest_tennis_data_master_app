@@ -1,0 +1,58 @@
+# AI 自动化测试执行方案
+
+## 目标与当前实现
+
+目标是让 AI 根据自然语言任务读取真实 App 页面、操作控件、检查页面状态，并用独立业务查询核验重要操作。消息案例为 A 登录发消息，B 在另一设备收到相同正文，服务端只有一条正确归属的记录。
+
+当前仓库已具备七个 Maestro flow、游客与双设备运行器、开发 fixture 和只读 verifier。Agent 通过 MCP 操作真实设备的环节尚待 PoC。现有七个 flow 的 CLI 语法通过记录来自产品分支 b6b157f，设备端到端尚未运行。本轮迁移测试验证外部路径与编排行为，使用 subprocess 替身。
+
+## AI 如何操作 App
+
+计划优先使用现有开发窗口中的 AI Agent，通过 Maestro CLI 自带 MCP 连接专用 Android 模拟器。Agent 接收自然语言目标，调用 inspect_screen 读取最新无障碍页面树，结合 take_screenshot 查看界面，再通过 run 执行有界点击、输入、滚动、等待和断言。Maestro 2.14.0 源码中的 InspectScreenTool 和 RunTool 明确提供这些工具，run 支持内联 YAML 或仓库 flow 文件，并要求 device_id。是否能在本项目设备上稳定执行仍需实际验证。[Maestro MCP 源码](https://github.com/mobile-dev-inc/Maestro/tree/cli-2.14.0/maestro-cli/src/main/java/maestro/cli/mcp)
+
+Agent 在探索时从最新页面树取文案和控件 ID，每次变更页面后重新观察。成功操作路径沉淀为 AutoTest 中可审阅的 YAML，后续日常回归调用固定 flow。定位失败需要保留原失败结果，Agent 提出的修复先作为代码改动审查，再以新 run 验证。消息发送等写操作失败后先查询结果和本地尝试记录，避免自动重发。
+
+AI 的可交付结果包括新增场景、探索操作记录、候选 flow 和失败分析。自动判定通过需要显式 UI 断言及业务核验。消息数据库唯一性检查和 B 的认证历史查询可以独立发现乐观 UI、账号串用或重复写入。
+
+## 工具选择
+
+| 组件 | 本项目用途 | 当前状态与采用条件 |
+| --- | --- | --- |
+| Maestro CLI/YAML | 可访问树定位、模拟器操作、稳定流程回归、JUnit 与失败产物 | 七个 flow 已迁入，本地双端设备验收待执行 |
+| Maestro MCP + AI Agent | 自然语言探索、页面观察、即时操作、候选 YAML 生成 | 下一阶段做单设备游客 PoC，记录完整工具调用与实际结果 |
+| Python 编排与 backend adapter | A/B 串行阶段、fixture 边界、只读核验、产物与退出码 | 已迁入 AutoTest，导入指定产品 checkout 的业务模块 |
+| Midscene | 截图视觉定位和自然语言操作的候选方案 | 官方项目提供视觉 Agent 和移动端能力，只有出现无法用可访问语义表达的具体场景时才做受控对照 |
+| Appium / Appium MCP | 平台驱动、真机或特殊原生场景的候选方案 | 官方 MCP 能观察与操作 Android/iOS，出现明确设备能力缺口时再评估接入成本 |
+
+Midscene 官方 README 说明其视觉模型操作、自然语言用例与报告能力，支持自选模型或兼容 endpoint。具体模型质量、截图成本、设备支持和敏感信息处理需用项目自己的场景测量，官方示例费用不作为预算承诺。[Midscene 官方仓库](https://github.com/web-infra-dev/midscene)
+
+Appium MCP 官方 README 提供设备 session、截图、UI 交互和测试生成能力。引入后还需管理 Appium server/driver 生命周期。同一设备在任一时刻由一个执行器控制，Agent 探索和 CLI 回归之间显式释放执行器，记录 device_id。[Appium MCP](https://github.com/appium/appium-mcp)
+
+公司本地 Mobile Mirror 资料提供了设备归属、业务独立核验和清理回读的工程参考。当前实现沿用这些原则，测试仓库依赖均为产品自身模块或公开工具，未引入公司私有运行时。
+
+## 以消息为例的执行过程
+
+1. AutoTest fixture 在专用本机 PostgreSQL 库中创建唯一 schema、A/B 合成账号和空会话。
+2. Agent 的首次探索读取登录页和聊天页真实页面树，尝试完成游客入口与正常 UI 登录，生成候选 flow。
+3. 已审阅的三段 flow 由 Python 串行驱动 B 就绪、A 发一次消息、B 等待正文。后续回归使用同样资产。
+4. verifier 使用独立只读连接检查 sender、conversation、正文和唯一记录。客户端消息键仅作约定辅助检查。
+5. 保存 AI 操作轨迹、flow、JUnit、截图、App build、两仓库版本与 run_id。失败归类为环境、定位、产品功能或夹具/断言问题，有证据才能确定原因。
+6. 停止 fixture，独立确认 schema 已删除。前台稳定后使用新 run 验后台恢复。
+
+后台恢复成功的结论限于页面恢复结果。若要确认 WebSocket、REST 或 OS Push 的参与，需要额外诊断。当前产品尚无 APNs/FCM 送达能力，验收条件以现有产品功能为准。
+
+## 仓库与产品集成
+
+AutoTest 维护测试行为与适配代码，产品 checkout 提供 App build、业务 API、认证与数据库 schema。运行器使用 --app-repo 显式读取产品配置，fixture 通过 Python 导入产品现有模块。接入产品新版本时先验证 UI 定位约定和接口差异，再更新 AutoTest 的兼容说明。
+
+本轮迁移基于产品 b6b157f。产品侧仅需已存在的两个 testID 与有效构建配置，旧测试目录暂留为快照。后续产品 CI 或团队脚本可检出固定 AutoTest commit 并传入产品路径，确认本地流程可靠后再确定 CI 接口。
+
+## 下一阶段实测项目
+
+- 验证迁移后的 fixture 在指定产品 checkout 上完成启动、API probe、只读 verify 与退出清理。保留迁移前后的差异记录。
+- 获取可信应用 ID/构建，准备 API 36 AVD 和 Maestro 2.14.0，执行游客 flow。
+- 在同一游客任务上执行一次 Agent + Maestro MCP PoC，记录页面观察、工具调用、耗时、模型调用量、误操作与最终断言，确认会话释放后 CLI 可以接管。
+- 连续完成前台双账号消息，再执行独立后台恢复。成功率统计只计真实设备执行。
+- 当前已有的手机号搜索测试失败按基线复核，任何新增失败定位到准确改动。
+
+本轮核对了公开工具源码与官方 README，尚未接入模型服务或运行新的设备 PoC。模型选择和 MCP 客户端配置复用执行窗口已有可用能力，后续记录实际采用版本。

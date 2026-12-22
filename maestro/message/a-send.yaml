@@ -1,0 +1,13 @@
+appId: ${MAESTRO_APP_ID}
+name: A sends the unique fixture message
+---
+- runFlow: open-empty-chat.yaml
+- tapOn: '^输入消息$'
+- inputText: '${MAESTRO_FIXTURE_MESSAGE}'
+- hideKeyboard
+- tapOn: '^发送消息$'
+- extendedWaitUntil:
+    visible: '^${MAESTRO_FIXTURE_MESSAGE}$'
+    timeout: 15000
+- assertVisible: '^输入消息$'
+- takeScreenshot: a-chat-after-send

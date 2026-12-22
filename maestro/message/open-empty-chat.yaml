@@ -1,0 +1,39 @@
+appId: ${MAESTRO_APP_ID}
+name: Log in and open the fixture conversation
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: deny
+- extendedWaitUntil:
+    visible: '^推荐$'
+    timeout: 30000
+- tapOn: '^关注$'
+- extendedWaitUntil:
+    visible: '^去登录$'
+    timeout: 10000
+- tapOn: '^去登录$'
+- extendedWaitUntil:
+    visible: '^登录网球账户$'
+    timeout: 10000
+- tapOn: '^请输入手机号$'
+- inputText: '${MAESTRO_FIXTURE_PHONE}'
+- tapOn:
+    id: '^login-verification-code$'
+- inputText: '${MAESTRO_FIXTURE_CODE}'
+- hideKeyboard
+- tapOn: '^登录 / 注册$'
+- extendedWaitUntil:
+    visible:
+      id: '^player-messages-tab$'
+    timeout: 15000
+- tapOn:
+    id: '^player-messages-tab$'
+- extendedWaitUntil:
+    visible: '^打开与${MAESTRO_FIXTURE_PEER}的聊天，长按管理置顶、静音和隐藏$'
+    timeout: 15000
+- tapOn: '^打开与${MAESTRO_FIXTURE_PEER}的聊天，长按管理置顶、静音和隐藏$'
+- extendedWaitUntil:
+    visible: '^开始和 TA 聊聊网球吧。$'
+    timeout: 15000
+- assertVisible: '^${MAESTRO_FIXTURE_PEER}$'

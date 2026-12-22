@@ -1,5 +1,7 @@
 # App 自动化测试首阶段执行提示语
 
+本文件保留首阶段历史任务。当前开发入口以 README.md 和 NEXT_PHASE_EXECUTION_PROMPT.md 为准。测试资产已迁入 AutoTest，后续优先在本仓库迭代，通过 --app-repo 接入产品 checkout。分支按独立工作项和并行需求划分，同一工作项的多个提交复用分支。
+
 把以下任务交给执行窗口。执行窗口应先读取本文件、同目录的 AUTOMATION_TEST_STRATEGY.md 和 PROJECT_ARCHITECTURE.md，再开始改动项目仓库。
 
 ---

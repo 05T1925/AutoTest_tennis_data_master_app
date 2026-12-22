@@ -2,7 +2,7 @@
 
 本图谱面向后续功能开发、自动化测试和跨模块变更评审。依据目标仓库当前目录、入口代码、模块 README、API 契约和产品规格整理。它描述代码边界与数据流，不取代代码或各模块的专项文档。
 
-目标产品仓库为 https://github.com/annanliannan/tennis_data_master_app 。自动化测试规划仓库为 https://github.com/05T1925/AutoTest_tennis_data_master_app 。
+目标产品仓库为 https://github.com/annanliannan/tennis_data_master_app 。自动化测试开发主仓库为 https://github.com/05T1925/AutoTest_tennis_data_master_app 。
 
 ## 1. 系统全貌
 
@@ -141,14 +141,22 @@ shared/ 不是新的业务后端，也不是可以自由复制类型的占位目
 | 测试位置 | 当前内容 | 适合新增的测试 |
 | --- | --- | --- |
 | app/tests/ | Node 逻辑、Router 结构、静态契约、Expo Web 浏览器流程 | 状态机、UI 组件行为、导航和平台无关逻辑 |
-| 仓库根 .maestro/ | 游客 smoke YAML、Android 预检/运行脚本和本地双账号消息指南；尚无设备执行证据 | Maestro UI 用户主流程与设备诊断产物 |
-| backend/tests/ | FastAPI、PostgreSQL 隔离 schema、迁移、权限和性能 smoke；mobile_message_fixture.py 提供本机开发模式双账号夹具与只读消息核验 | API/数据库事实、双账号关系和 fixture 生命周期；不得让后端 probe 代替 App UI 收发 |
+| AutoTest 的 maestro/、scripts/、tests/ | 七个 Maestro flow、游客及双设备运行器、独立运行器回归检查 | 新增场景和设备编排优先在 AutoTest 开发，通过 --app-repo 连接产品 checkout |
+| AutoTest 的 adapters/tennis_backend/ | 开发模式双账号 fixture 与只读核验，导入产品 API 和 PostgreSQL helper | 本地夹具生命周期与产品版本适配 |
+| 产品 backend/tests/ | FastAPI、PostgreSQL 隔离 helper、迁移、权限和性能 smoke | 业务/API 回归与共享 PostgreSQL helper 继续归产品仓库 |
+| 产品 .maestro/ 与 mobile_message_fixture.py | b6b157f 中的旧测试资产暂留为迁移快照 | 后续测试开发使用 AutoTest，产品集成成熟后再统一处理旧副本 |
 | web/tests/ | Playwright mocked/live backend 流程与测试媒体 | Web 分析与上传恢复，不用于证明原生 App |
 | cv/tests/ | CV pipeline、模型、事件和算法边界 | 只在 CV 修改时补算法/服务测试，E2E 不替代 CV 正确性分析 |
 | scripts/tests/ | Node 配置读取和服务管理测试 | 只测开发入口、配置验证与进程管理 |
 | docs/development/* | 教练、教学笔记、迁移等模块测试计划/报告 | 每个大业务模块将业务验收标准保持在邻近文档 |
 
 推荐每种事实只由最适合的测试层断言。Maestro 断言屏幕上的导航、输入、反馈和角色可见状态；Backend/API 测试断言授权、数据库状态、幂等和事务；Playwright 测 Web 页面；CV tests 验证算法。不要让 E2E 通过直接 SQL 操作取代产品 API，也不要只靠前端乐观状态断言服务端写入成功。
+
+### 两仓库接入
+
+AutoTest README 提供当前运行命令。产品路径由 --app-repo 显式传入，Expo 配置和后端业务模块从该路径加载，flow 与产物分别位于 AutoTest 的 maestro/ 和 artifacts/。产品配置仍有两处入口，App 读取 TENNIS_APP_NETWORK_CONFIG，后端读取产品 config/network.json，运行前核对两者 API origin 一致。
+
+产品提供已确认 package、原生构建和必要的 testID。当前定位约定为 login-verification-code 与 player-messages-tab。AutoTest 不复制业务服务、认证实现或数据库 schema。现有产品分支是兼容基线，后续测试迭代沿用 AutoTest main 追加 commit；独立功能、并行或隔离评审时才创建工作分支。
 
 ## 8. 开发变更检查清单
 

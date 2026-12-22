@@ -1,0 +1,12 @@
+appId: ${MAESTRO_APP_ID}
+name: Resume B without clearing its session and assert the message
+---
+- launchApp:
+    stopApp: false
+    permissions:
+      all: deny
+- assertVisible: '^${MAESTRO_FIXTURE_PEER}$'
+- extendedWaitUntil:
+    visible: '^${MAESTRO_FIXTURE_MESSAGE}$'
+    timeout: 30000
+- takeScreenshot: b-message-after-resume

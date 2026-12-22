@@ -1,0 +1,5 @@
+appId: ${MAESTRO_APP_ID}
+name: B opens the empty conversation and stays in the foreground
+---
+- runFlow: open-empty-chat.yaml
+- takeScreenshot: b-chat-ready

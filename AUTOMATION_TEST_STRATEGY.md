@@ -2,6 +2,7 @@
 
 本方案基于项目代码、产品文档、现有测试和公开工具资料，面向 Expo React Native App 的功能操作和前后端闭环。按需求，不验证网球分析指标或 CV 算法输出的数值准确性。分析相关检查只覆盖上传、任务状态、结果页导航和失败恢复。
 项目目录职责、数据流和各测试资产归属见同仓库的 PROJECT_ARCHITECTURE.md。
+AutoTest 为测试开发主仓库，当前可运行入口见 README.md，AI 设备操作方案见 docs/AI_TESTING_APPROACH.md。flow、编排和夹具适配器均在本仓库迭代，产品 checkout 通过 --app-repo 接入。
 首阶段 Maestro 游客 smoke 的执行提示语见 EXECUTION_PROMPT.md。当前设备与双账号消息里程碑的执行提示语见 NEXT_PHASE_EXECUTION_PROMPT.md。
 
 ## 1. 调研结论
@@ -142,7 +143,7 @@ AI 不单独判定通过/失败，也不在共享服务器上自行探索并执�
 
 ### 下一阶段执行入口
 
-产品仓库的游客 Maestro 基础与隔离 mobile message fixture 已在 codex/app-mobile-message-fixture 分支提交。本地 PostgreSQL/API fixture 已验证并清理，但 Android 游客 smoke 与双端 UI 尚未执行。下一阶段应先复核可信原生 package 和设备环境，再真实执行游客 smoke、A 到 B 的文字消息前台收发及独立后端核验。后台恢复另设通过门槛。执行细节见 NEXT_PHASE_EXECUTION_PROMPT.md。
+产品 b6b157f 中的七个 flow、两个运行器和测试 fixture 入口已迁入 AutoTest，以本仓库为后续维护入口。本地 PostgreSQL/API 验证来自产品阶段，本轮迁移检查覆盖外部路径与编排，真实 Android 游客 smoke 和双端 UI 尚未执行。下一阶段先复核跨仓 fixture 与可信构建，再执行游客 smoke、Agent + Maestro MCP 探索 PoC、前台消息和后台恢复。执行细节见 NEXT_PHASE_EXECUTION_PROMPT.md。
 
 ## 10. 首轮交付验收
 

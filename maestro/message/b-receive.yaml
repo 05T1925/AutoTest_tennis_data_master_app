@@ -1,0 +1,9 @@
+appId: ${MAESTRO_APP_ID}
+name: B sees the unique message in the already open conversation
+---
+- assertVisible: '^${MAESTRO_FIXTURE_PEER}$'
+- assertVisible: '^搜索聊天记录$'
+- extendedWaitUntil:
+    visible: '^${MAESTRO_FIXTURE_MESSAGE}$'
+    timeout: 30000
+- takeScreenshot: b-chat-received

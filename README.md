@@ -1,0 +1,129 @@
+# 网球 App AI 自动化测试
+
+本仓库是测试开发和迭代入口，维护 Maestro flow、设备编排、测试夹具适配器、调研与执行提示语。通过显式 --app-repo 路径连接产品 checkout。
+
+## 结构与当前状态
+
+| 路径 | 用途 |
+| --- | --- |
+| maestro/ | 游客启动及双账号消息 YAML，共七个 flow |
+| scripts/ | 游客 smoke 和双设备消息运行器 |
+| adapters/tennis_backend/ | 开发模式夹具与只读核验，导入产品 API 和 PostgreSQL helper |
+| tests/ | 使用合成输入与 subprocess 替身的运行器回归检查 |
+| docs/AI_TESTING_APPROACH.md | AI 操作、回归和核验方案及来源 |
+| artifacts/ | 被 Git 忽略的私有日志、JUnit、截图和结果 |
+| NEXT_PHASE_EXECUTION_PROMPT.md | 当前阶段执行任务 |
+| PROJECT_ARCHITECTURE.md | 产品架构与两仓库集成边界 |
+
+本轮迁入的测试资产来自产品分支 codex/app-android-message-flows 的 b6b157f，迁入后以 AutoTest 为维护来源。产品旧副本暂留作迁移基线。当前支持的产品版本包含两处定位约定，分别是验证码输入 login-verification-code 和消息 tab 的 player-messages-tab。
+
+产品侧已有七个 flow 的 Maestro 2.14.0 语法检查及本地 API/PostgreSQL fixture 验证记录。本轮增加十一项运行器回归检查。真实 Android 游客启动、双端收发及后台恢复仍待执行。AI MCP 操作尚待设备 PoC，当前可执行资产为 Maestro YAML 与 Python 编排。
+
+## 准备环境
+
+需要 Python 3.11+、Node 22/24、JDK 17、Maestro CLI 2.14.0、Android SDK/Emulator 和专用 PostgreSQL。App 使用 Expo 54 / RN 0.81.5，对应 API 36、Build Tools 36.0.0、NDK 27.1.12297006。
+
+从本仓库设置外部产品路径并安装依赖，后端依赖范围继续由产品维护。
+
+~~~bash
+export APP_REPO='/absolute/path/to/tennis_data_master_app'
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r "$APP_REPO/backend/requirements.txt"
+npm ci --prefix "$APP_REPO/app"
+~~~
+
+Maestro 从官方 2.14.0 release 下载并核对 checksums_sha256.txt，将 bin 加入 PATH。按 Android 官方文档安装 SDK/Emulator，创建两台专用 AVD，建议命名 tennis-maestro-a 和 tennis-maestro-b。Apple Silicon 使用 arm64-v8a 镜像，Intel 使用 x86_64。启动后记录 adb devices -l 中各自的 serial。
+
+现阶段 App 原生 package 尚未确认。设备构建需取得已确认的 Android applicationId 和可信 debug build 配置。可以独立准备工具。Expo 构建出现包名输入提示时先取消并确认身份。
+
+## 网络与本地构建
+
+App/Metro 接收 TENNIS_APP_NETWORK_CONFIG，当前产品后端仍从产品 checkout 的 config/network.json 读取配置。这是当前集成限制。
+
+在 AutoTest 根目录生成临时 App 配置。
+
+~~~bash
+export TENNIS_APP_NETWORK_CONFIG="$(mktemp /tmp/tennis-autotest-network.XXXXXX)"
+node - <<'JS'
+const fs = require('node:fs');
+const path = require('node:path');
+const cfg = JSON.parse(fs.readFileSync(path.join(process.env.APP_REPO, 'config/network.example.json'), 'utf8'));
+cfg.backend = { ...cfg.backend, host: '127.0.0.1', port: 18080 };
+cfg.app.host = '127.0.0.1';
+cfg.public = { apiBaseUrl: 'http://10.0.2.2:18080', expoPackagerProxyUrl: null };
+fs.writeFileSync(process.env.TENNIS_APP_NETWORK_CONFIG, JSON.stringify(cfg));
+JS
+printf '%s\n' "$TENNIS_APP_NETWORK_CONFIG"
+~~~
+
+双账号 fixture 要求产品 config/network.json 有相同的 backend host/port 和 public.apiBaseUrl。优先在隔离 checkout 中运行。目标文件原来不存在时可用下述命令，已有配置先核对并保留原文件。
+
+~~~bash
+cp -n "$TENNIS_APP_NETWORK_CONFIG" "$APP_REPO/config/network.json"
+~~~
+
+确认应用 ID 后，在一个终端构建并保持 Metro 运行。
+
+~~~bash
+(cd "$APP_REPO/app" && npx --no-install expo run:android --device tennis-maestro-a --port 8003)
+~~~
+
+另一个终端重新设置 APP_REPO、JDK/PATH、TENNIS_APP_NETWORK_CONFIG 的实际完整路径并激活相同 Python 环境。终端之间不会自动共享 export。确认 B 的真实 serial 后，将同一 debug APK 安装到 B。
+
+~~~bash
+adb -s "$ANDROID_SERIAL_B" install -r "$APP_REPO/app/android/app/build/outputs/apk/debug/app-debug.apk"
+~~~
+
+## 从 AutoTest 执行
+
+以下命令在 AutoTest 根目录执行。游客 smoke 使用 ANDROID_SERIAL 指定专用设备并清除该 App 本地状态。
+
+~~~bash
+maestro check-syntax maestro/android-guest-smoke.yaml maestro/message/*.yaml
+bash scripts/run-android-smoke.sh "$APP_REPO"
+~~~
+
+消息 fixture 需要专用本机空库 tennis_mobile_e2e_*。通过私有环境设置 TENNIS_MOBILE_TEST_DSN，显式包含 127.0.0.1、端口、用户和库名，shell 中需移除 PG* 环境变量。保持 API 端口空闲，再启动本仓库入口。
+
+~~~bash
+TENNIS_API_ENV=development python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" serve
+~~~
+
+夹具创建本轮 test_mobile_* schema、合成 A/B、消息关系和空会话，仅绑定 127.0.0.1。确认 health 为 development/database=ok，把输出的 fixture.json 路径设为 FIXTURE_FILE。文件包含合成账号与验证码，请勿打印内容。
+
+另一个终端运行双设备测试，产物保存在 AutoTest 的 artifacts/maestro/。
+
+~~~bash
+python scripts/run-android-message.py --app-repo "$APP_REPO" "$FIXTURE_FILE" \
+  --a "$ANDROID_SERIAL_A" --b "$ANDROID_SERIAL_B"
+~~~
+
+运行器检查两端 APK 哈希、API 配置和环境健康，依次执行 B 就绪、A 发送、B 接收，然后只读核验数据库。失败保留私有产物，同一 run_id 禁止自动重发。独立核验命令如下，需同一 fixture 与私有 DSN。
+
+~~~bash
+python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" verify "$FIXTURE_FILE"
+~~~
+
+前台 gate 成功并确认 fixture teardown 后，启动新 fixture。后台验证复用相同 App build 和不同 run_id。
+
+~~~bash
+python scripts/run-android-message.py --app-repo "$APP_REPO" "$FIXTURE_FILE" \
+  --a "$ANDROID_SERIAL_A" --b "$ANDROID_SERIAL_B" --background \
+  --foreground-evidence artifacts/maestro/android-message-<foreground-run-id>
+~~~
+
+result.json 表示 UI 与数据库检查结果，fixture 清理由 serve 进程另行完成。用 Ctrl+C 或 SIGTERM 结束服务，确认输出 Teardown verified，临时凭据和媒体目录随之删除。强制退出时只清理本轮登记的 schema 与目录，并独立查询确认。
+
+原始日志、截图和页面树可能包含合成账号信息，默认只在私有本机目录留存，公开分享前脱敏。客户端消息键前缀是辅助约定检查，需同时审阅 UI 与数据库证据。
+
+## 检查与协作
+
+~~~bash
+python -m unittest discover -s tests -v
+python -m py_compile scripts/run-android-message.py adapters/tennis_backend/mobile_message_fixture.py
+bash -n scripts/run-android-smoke.sh
+git diff --check
+~~~
+
+小步开发沿用当前 main 追加 commit 并正常 push。独立功能、并行开发或需要隔离评审时建分支，同一工作项的多个 commit 沿用同一分支。产品侧的 testID 或构建改动成熟后按工作项统一集成，集成时记录双方 commit。

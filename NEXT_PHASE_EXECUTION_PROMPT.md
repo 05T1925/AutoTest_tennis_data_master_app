@@ -1,95 +1,56 @@
-# App 自动化测试下一阶段设备执行提示语
+# 下一阶段执行提示语
 
-把本文件交给执行窗口。本阶段把已验证的本地双账号消息 fixture 接到真实 Android UI，执行游客启动、A→B 前台私聊和 B 后台恢复。不能把 backend API probe 说成设备端到端成功。
+在 AutoTest_tennis_data_master_app 仓库继续开发，读取 AGENTS.md、README.md、PROJECT_ARCHITECTURE.md、AUTOMATION_TEST_STRATEGY.md 和 docs/AI_TESTING_APPROACH.md。目标是验证跨仓接入并完成首个真实 AI 设备操作 PoC，随后执行现有 Android 回归。所有测试资产优先在 AutoTest 迭代。
 
-执行前先阅读本文件、同目录的 AUTOMATION_TEST_STRATEGY.md、PROJECT_ARCHITECTURE.md 和 EXECUTION_PROMPT.md。产品仓库为 https://github.com/annanliannan/tennis_data_master_app.git。
+## 工作方式与基线
 
-## 已确认基线
+- 沿用 AutoTest 当前 main，在小步改动验证后正常 commit/push。只有独立功能、并行开发或需隔离评审时建分支，同一工作项的多个提交复用分支。
+- 产品兼容基线为 codex/app-android-message-flows 的 b6b157f，包含 login-verification-code 和 player-messages-tab 两处定位支持。检查指定产品 checkout 的实际 HEAD，不自动切换或覆盖用户工作。
+- AutoTest 已有 maestro/ 下七个 flow、scripts/ 下游客及双设备运行器、adapters/tennis_backend/ 下 mobile fixture，以及 tests/ 下十一项编排回归检查。
+- 产品阶段已有 Maestro 2.14.0 七个 flow 语法通过记录和本地 PostgreSQL/API 验证。迁移后的设备与数据库集成尚需实测。Android 游客启动、前台消息和后台恢复均未运行。
+- 产品 app.json/app.config.ts 和已检查发布分支中未找到可信 Android package。之前本机 SDK 只有 API 30，缺 Emulator/API 36 镜像和连接设备。开始前重新检查实际工具状态。
+- 当前 AI 操作方案为现有 Agent 经 Maestro MCP 观察页面并执行操作，成功路径固化为 YAML。模型 endpoint 和 MCP 客户端配置待确认，不能宣称已接入。
 
-- 产品分支 codex/app-mobile-message-fixture 的基线提交是 f27d984，包含 Maestro 游客 smoke 和本地消息 fixture。确认当前远端分支 HEAD 后，从它创建本阶段功能分支。
-- backend/tests/mobile_message_fixture.py 已实现 serve 和只读 verify。它限制专用本机 PostgreSQL DSN、开发环境、127.0.0.1 监听、合成 A/B 账号、消息关系、临时凭据及退出清理。
-- 上一轮实际执行的本地 PostgreSQL 验证通过：A 经产品 API 发送一条消息，B 用自己的认证读取。只读核验确认发送人、会话、正文和唯一持久化记录正确；空会话核验失败、匿名读取为 401；SIGTERM 后独立核对本次 schema 已删除。
-- 上述 A/B 是后端 API probe，probe client ID 不是 App 生成的消息键。前台 Android UI 收发和后台恢复均没有执行。
-- app/app.json 与 app/app.config.ts 没有可信 Android package。Maestro CLI、Android Emulator 命令和连接设备上一轮均缺失。JDK 17 已安装，默认 Java 为 11。开始前重新检查，不填猜测的 package。
-- 现有 App 页面包含登录手机号/验证码输入、消息列表、会话行和带“输入消息”“发送消息”语义的 composer。按实时源码复核控件后写 flow，不为方便测试重构页面。
-- 消息页面已接入 MessageRealtimeBridge，并保留聊天页轮询和 REST 恢复。APNs/FCM 没有实现。
-- 上轮另有一项既有手机号搜索测试的匹配断言失败，相关代码未改。若仍失败，保留准确结果，不顺手改无关功能。
+## 1. 先验证两仓库接入
 
-## 本阶段交付
+1. 检查 AutoTest 和产品 checkout 的 HEAD、远端及工作区。设置 APP_REPO，使用 AutoTest README 的命令，所有产物写 artifacts/。
+2. 安装或复用 Python 3.11+ 独立环境，按产品 backend/requirements.txt 安装依赖。运行十一项 unittest、两个 Python 入口的 --help、Python 编译、Bash 语法和 git diff --check。
+3. 使用专用本机 PostgreSQL 和空库、开发环境、私有 TENNIS_MOBILE_TEST_DSN 启动 AutoTest adapter。它从 --app-repo 导入产品 API/helper。禁止改用产品旧 fixture 入口来掩盖迁移问题。
+4. 本轮独立运行一个后端 probe，验证空会话 verify 失败、匿名 API 401、A API 发一次消息、B 认证 API 读取、只读 verify 成功、SIGTERM 清理与 schema 独立回读。报告标记为后端集成验证。
+5. 核对 App 临时网络配置与产品 config/network.json 的 backend host/port、public.apiBaseUrl 一致。产品后端目前固定读取其 config/network.json，优先隔离 checkout 并保留原文件。
+6. 若出现适配问题只修改 AutoTest adapter/runner。业务缺陷需要产品修改时记录最小 diff 与对应测试，先解释产品侧影响。
 
-1. 在可信 Android package、可安装本地 debug build 和专用模拟器齐备时，实际执行现有游客 smoke。
-2. 复用现有 mobile_message_fixture，不重写其账号、关系或数据库验证逻辑。修复只针对可复现的问题，并保留局部 diff。
-3. 用两台专用 Android 模拟器及真实 App 登录 UI 完成 A 向 B 发送唯一文字消息，B 前台看到正文，fixture verify 确认数据库中恰有一条真实 App 写入的记录。
-4. 前台闭环稳定后，用新的 fixture run_id 单独验证 B 后台期间收到 A 的消息，并在恢复 App 后看到消息。不能把 UI 结果归因于 WebSocket、Push 或其他通道，除非拿到明确诊断证据。
-5. 交付两端独立的截图、日志和 JUnit 结果，记录执行环境、检查命令、fixture 清理结果和未完成依赖。
+## 2. 准备可信 Android 环境
 
-本阶段不扩展图片/视频消息、群聊、Post、Activity/视频、权限矩阵、教练工作流、iOS、CI 或云设备。
+1. 检查 JDK 17、Maestro 2.14.0、Android SDK/Emulator、API 36 系统镜像和两台专用 AVD。已知缺工具时可使用官方可核验发布物准备用户态工具与专用 AVD，记录版本和下载校验，不调用公司私有预制镜像。
+2. 搜索已有构建/发布证据取得 applicationId。没有可信 ID 时准确报告这一项需要产品方决定，继续完成工具与适配检查。不得从仓库名猜测并写进产品发布配置。
+3. 从可信配置构建可安装 debug APK，保持 App 和 Metro 使用相同临时 API 配置，将相同 APK 安装到两台 AVD。任何 adb 或 Maestro 命令显式指定 serial。
+4. 从 AutoTest 运行七个 flow 的官方 CLI check-syntax，随后执行游客 smoke。保留 JUnit/debug/截图与准确版本。
 
-## Gate 0：环境和应用 ID
+## 3. 单设备 AI Agent + Maestro MCP PoC
 
-1. 查看产品工作目录、分支、HEAD、远端及所有本地改动。保留现有工作，不 checkout 覆盖用户文件。检查 codex/app-mobile-message-fixture 的远端最新提交。
-2. 搜索 app.json、app.config.ts、全部可信 release branch、原生目录、构建、签名和发布配置，确认是否存在明确 android.package。不能猜包名或新增未经确认的发布身份。
-3. 检查 Maestro 2.14.0、adb、SDK platform-tools、Emulator、Android 36 系统镜像、JDK 17、Node 22/24、Expo 依赖和 AVD 状态。需要准备缺失工具时使用可复核的官方发布物与校验值，不依赖 EAS 云构建。
-4. package 不明时，不运行会进入包名提示或生成原生身份的 Expo 命令。完成可信配置搜索后，停止设备步骤并报告需要产品负责人提供的准确 package/build。继续独立的文档、flow 语法和静态检查，但不将它们计为设备通过。
-5. 不连接用户给出的测试服务器、生产 API、共享 PostgreSQL 或个人账号做写操作。
+1. 查阅固定 2.14.0 版本的官方 MCP 启动与工具文档。复用当前执行窗口已可用的 AI，不创建新外部账号或猜 API key。
+2. 目标任务为“游客打开关注页、进入登录页、关闭并返回”。只操作专用模拟器上的本地 App。
+3. 显式连接该 device_id，先 inspect_screen 读取页面树，必要时 take_screenshot，再用 run 进行有界 tap/input/wait/assert。页面变化后重新观察，selector 来自实际页面树。
+4. 不同时运行 MCP 和 CLI 控制同一设备。PoC 结束释放 MCP 对该设备的执行上下文，再用 CLI 回放相同游客 flow。
+5. 保留脱敏工具调用记录、观察、动作、断言结果、耗时和实际可获得的模型调用量。模型服务或设备不可用时标为未运行，不能用人工写 YAML 的结果冒充 AI 设备操作。
+6. 只在观察证实存在具体视觉定位缺口时，新增一个同目标的 Midscene 对照实验。沿用相同设备、build、目标和验收标准，记录耗时、定位成功率、误操作与成本，避免同时引入多个执行器。
 
-## Gate 1：游客 smoke
+## 4. 真实双账号消息回归
 
-1. 按产品仓库 .maestro/README.md 准备专用 AVD。把第一个终端打印的 TENNIS_APP_NETWORK_CONFIG 完整路径复制到运行 Maestro 的另一个终端，不能假设环境变量跨终端共享。
-2. Expo build、Metro 和 Maestro 解析到的临时配置必须一致。Android Emulator API origin 使用 10.0.2.2 加宿主机专用 API 端口，FastAPI 仅监听 127.0.0.1。
-3. 先运行 Maestro check-syntax .maestro/android-guest-smoke.yaml，再安装同一 build 并运行 bash .maestro/run-android-smoke.sh。
-4. 保存 Maestro 实际设备执行状态、JUnit、screenshots、debug 和命令日志。将语法检查、脚本 preflight、设备执行分别报告。
+1. 新启动独立 fixture。使用 AutoTest scripts/run-android-message.py --app-repo 指定产品路径，传入两台不同 serial。运行器检查 APK 哈希和 API 配置。
+2. 前台分段 B 就绪、A 发送、B 接收，A UI 只发 mobile-e2e-<run_id> 一次。自动调用本仓库 verifier，核验 sender、conversation、完整正文、成员与唯一记录。
+3. 客户端消息键前缀只作约定检查。实际 UI 发送和 B 收到必须有两端操作/截图/JUnit 证据，数据库唯一记录单独核验。
+4. 停止 fixture 并核对 schema 和临时文件确实清理。result.json 当前表示 UI/DB gate，清理需独立记录，不能从 passed 字段推断。
+5. 前台稳定且清理确认后用新 fixture 验后台恢复。同一 build、不同 run_id，恢复 B 使用 stopApp:false。若要声明保留原进程，额外记录并比对后台前后 PID，记录 Android 实际进程状态；若进程被 OS 回收则归为重启恢复。
+6. UI 恢复后按唯一正文和 DB 核验。没有传输诊断时只报告功能恢复结果，APNs/FCM 尚未实现。
 
-## Gate 2：前台双账号消息
+## 5. 验收与交付
 
-### Fixture 启动
+- 分开报告运行器 unit test、Maestro syntax、跨仓后端 probe、游客设备回归、AI MCP 设备操作、双端前台和后台恢复。
+- 两仓库 commit、产品 build、Android OS、设备别名、run_id、截图/日志/JUnit 和清理结果必须可追踪。截图/层级树可能含合成凭据，私有产物分享前脱敏。
+- 敏感输入仅从私有环境与临时文件传入，不进 Git。测试只使用专用本机数据与模拟器。
+- 本阶段不扩大到 Post、视频、教练业务或云 CI。完成前台设备 gate 后再决定下一业务场景。
+- 用 GitHub 账号 05T1925 的 noreply 身份提交 AutoTest 当前分支并正常 push，提供可点击 commit 链接。产品仅在必要时追加最小 testID/缺陷改动，并按工作项统一处理。
 
-- 复用 .maestro/README.md 中的专用空 PostgreSQL 数据库与 mobile fixture 命令。TENNIS_MOBILE_TEST_DSN 必须指向本机 127.0.0.1 的 tennis_mobile_e2e_* 数据库。先检查命令使用的 shell 不带 PG* 环境变量。不要打印 DSN 或 PostgreSQL 密码。
-- 在本地设置 TENNIS_API_ENV=development，按指南复制临时配置到本地 config/network.json。服务健康检查需显示 environment=development 和 database=ok。
-- fixture 启动会输出 fixture.json 的临时绝对路径。通过本机私有方式读取账号字段和验证码，不能把凭据复制到 YAML、Git、共享报告或一般日志。不要展示 login screenshot 中的手机号。
-- Fixture API 已通过本地测试创建合成账号并建立互相关注及 B 允许关注者私信的规则。除非设备流程实际失败，不重复发送 fixture API 写请求。
-
-### UI 顺序
-
-使用两台已启动的专用模拟器，记录 serial 的本机别名 A/B，并用同一个可信 Android build、同一个本地 API 配置。
-
-1. 先清除 B 的本地 App 状态并登录 B。打开 A 的空会话，确认页面停在该聊天。让 B 的 Maestro flow 干净退出，保持 App 在前台。
-2. 在 A 设备上清除本地 App 状态并登录 A。打开 B 会话，在“输入消息”输入 mobile-e2e-<run_id>，只点击一次“发送消息”。
-3. 不依赖第二个设备上的并行控制进程。在 B 设备上运行接收断言 flow，等待完整唯一正文出现，并保留截图和报告。用条件等待，不用固定长 sleep。
-4. 运行 python -m backend.tests.mobile_message_fixture verify 加该次 fixture.json 的绝对路径。核验只读，对照当前 run、A/B 会话成员、sender、唯一正文、已发送状态和唯一持久化行。
-5. 明确记录这是 App 真实 UI 生成的 client_message_id，而非 backend probe。若只有 API 记录、没有 A 的 UI 发送或 B 的 UI 接收，只报告后端验证，不能通过此 gate。
-
-可以按三段 Maestro flow 编排 B 建立会话、A 发送、B 断言。Flow 初始状态和 app 生命周期要可预期，A/B 命令全部显式指定各自设备 serial。若某个现有 label/placeholder 在 Android 可访问树中不稳定，才给对应控件添加最小的 accessibilityLabel 或 testID。
-
-### Fixture 清理
-
-正常使用 Ctrl+C 或 SIGTERM 结束服务。等待 fixture 输出独立查询确认 schema 不存在，并确认临时 fixture.json 与媒体/日志目录删除。强制退出或清理未确认时，只核对和清理本次输出中的 schema 和目录。禁止宽范围删除。
-
-## Gate 3：B 后台恢复
-
-仅当前台 Gate 2 完整通过后执行。启动一个新的 fixture run，避免复用前台消息正文和既有数据库计数。
-
-1. B 登录并打开该 run 的 A 会话后，将 B App 放入后台。
-2. A 从真实 UI 发出该 run 唯一的第二条消息。
-3. 让 B 回到前台，等待实际聊天页面显示完整正文。
-4. 对该新 fixture 执行只读 verify，并确认本次 schema 清理成功。
-5. 只有采集到明确诊断证据时才报告观察到 WebSocket 唤醒或 REST 恢复。系统 Push 送达不在验收中。
-
-## 检查和报告
-
-- 对本次实际改动运行对应 Node 测试、TypeScript、后端隔离测试、YAML 语法、Bash 语法和 git diff --check。若手机号搜索断言仍失败，记录其确切失败行与本次基线对照。
-- 原生设备证据要求真实安装包、已启动 AVD 和 Maestro CLI。Expo config 解析、静态 YAML 解析或 API probe 都不能替代设备结果。
-- 不记录原始手机号、DSN、访问令牌、密码、私人正文和存储路径密钥。Maestro 命令输出、屏幕截图可能包含合成账号信息，默认留在私有本机目录；分享前脱敏。
-- 分开记录游客流程、A UI 发送、B UI 接收、read-only verify 和 fixture teardown。报告 Android 版本、build 标识、serial 别名、run_id、产物目录和准确命令。
-- 完成审查后，在基于 codex/app-mobile-message-fixture 的本阶段 feature branch 提交并推送到产品远端，Git author/committer 使用 GitHub 账号 05T1925 对应的 noreply 身份。不要改写 main、不要强推已有分支、不要建立 PR。
-
-## 禁止事项
-
-- 不对共享或真实用户发消息，不使用个人账号。
-- 不在产品包加入万能 token、development 登录旁路或隐藏 fixture API。
-- 不猜 android.package，不创建 Expo 项目或 EAS 关联，不启动计费构建。
-- 不向生产/共享数据库写数据，不修改未登记 schema，不直接 SQL 伪造消息。
-- 不因后台恢复成功就声称 APNs/FCM 或 WebSocket 已送达。
-- 不将 CV/统计结果数值准确性加入本阶段。
-
-通过标准是游客 smoke 实际设备运行通过，并且 A 真实 App UI 发出的消息由 B 真实 App UI 收到，fixture 只读核验确认唯一记录且退出后 schema 清理成功。任一设备门槛未满足时准确说明阻塞，不声称通过。
+若原生 ID 或设备阻塞，完成可以独立验证的适配和工具工作，准确列出阻塞与已完成产物。已有后端 probe、CLI syntax 或 unit test 不计作 Android UI 通过。

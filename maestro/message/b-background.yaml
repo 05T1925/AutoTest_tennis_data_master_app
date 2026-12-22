@@ -1,0 +1,6 @@
+appId: ${MAESTRO_APP_ID}
+name: Put B in the background before A sends
+---
+- pressKey: HOME
+- assertNotVisible: '^输入消息$'
+- takeScreenshot: b-background

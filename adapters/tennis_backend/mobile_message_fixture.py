@@ -1,0 +1,236 @@
+"""AutoTest local message fixture using backend APIs from an explicit product checkout."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+import re
+import secrets
+import signal
+import socket
+import sys
+import tempfile
+from pathlib import Path
+from urllib.parse import quote, urlencode
+
+import psycopg
+import uvicorn
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict
+
+
+
+class FixtureError(Exception):
+    """An error with a message safe to print without disclosing input values."""
+
+
+def local_database() -> tuple[str, str]:
+    if any(key.startswith("PG") for key in os.environ):
+        raise FixtureError("Unset PG* environment variables; use TENNIS_MOBILE_TEST_DSN only.")
+    try:
+        params = conninfo_to_dict(os.environ.get("TENNIS_MOBILE_TEST_DSN", ""))
+    except psycopg.Error:
+        raise FixtureError("TENNIS_MOBILE_TEST_DSN is not a PostgreSQL connection string.") from None
+    dbname = params.get("dbname", "")
+    if (
+        set(params) - {"host", "port", "dbname", "user", "password"}
+        or params.get("host") != "127.0.0.1"
+        or not params.get("user")
+        or not re.fullmatch(r"[0-9]{1,5}", params.get("port", ""))
+        or not 1 <= int(params["port"]) <= 65535
+        or not re.fullmatch(r"tennis_mobile_e2e_[a-z0-9_]{1,38}", dbname)
+    ):
+        raise FixtureError("Use an explicit 127.0.0.1 PostgreSQL host, port, user and a dedicated tennis_mobile_e2e_* database.")
+    # The schema harness rewrites URI query parameters, so normalize libpq input to a URI.
+    user = quote(params["user"], safe="")
+    if "password" in params:
+        user += f":{quote(params['password'], safe='')}"
+    options = urlencode({"hostaddr": "127.0.0.1", "connect_timeout": 5, "sslmode": "disable"})
+    return f"postgresql://{user}@127.0.0.1:{params['port']}/{dbname}?{options}", dbname
+
+
+def check_namespace(dsn: str, database: str, schema: str, *, preflight: bool = False) -> None:
+    # An independent connection without the application's search_path override.
+    with psycopg.connect(dsn) as connection:
+        connection.execute("SET TRANSACTION READ ONLY")
+        identity = connection.execute("SELECT current_database(), to_regnamespace(%s) IS NULL", (schema,)).fetchone()
+        if identity != (database, True):
+            raise FixtureError(f"Could not confirm schema absent: {schema}.")
+        if preflight and connection.execute(
+            "SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace "
+            "AND relkind IN ('r', 'p') LIMIT 1"
+        ).fetchone():
+            raise FixtureError("The fixture requires a fresh dedicated database with no public tables.")
+
+
+async def seed_accounts(app, run_id: str, code: str) -> tuple[dict, str]:
+    from backend.tests.asgi_request import asgi_request
+
+    async def request(method, path, payload=None, *, headers=None, expected=200):
+        response = await asgi_request(app, method, f"/api/v1{path}", payload, headers)
+        if response.status != expected:
+            request_id = response.headers.get("x-request-id", "unknown")
+            raise FixtureError(f"Fixture API {method} {path}: HTTP {response.status}; request_id={request_id}.")
+        return response.json_body
+
+    accounts, auth = {}, {}
+    # NANP 202-555-0100 through 0199 are reserved fictional numbers.
+    numbers = secrets.SystemRandom().sample(range(100), 2)
+    for role, number in zip(("A", "B"), numbers):
+        phone = f"120255501{number:02d}"
+        name = f"Mobile {role} {run_id}"
+        login = await request("POST", "/auth/phone-login", {"phone": phone, "code": code})
+        auth[role] = {"authorization": f"Bearer {login['access_token']}"}
+        profile = await request("PATCH", "/users/me", {"nickname": name}, headers=auth[role])
+        accounts[role] = {"phone": phone, "user_id": profile["user"]["user_id"], "nickname": name}
+
+    for actor, target in (("A", "B"), ("B", "A")):
+        await request("POST", f"/social/follows/{accounts[target]['user_id']}",
+                      {"source": "mobile-e2e"}, headers=auth[actor], expected=201)
+    await request("PATCH", "/privacy/settings", {"direct_message_policy": "following"}, headers=auth["B"])
+    direct = await request("POST", "/messages/direct-conversations",
+                           {"target_user_id": accounts["B"]["user_id"]}, headers=auth["A"], expected=201)
+    conversation = direct["conversation"]["conversation_id"]
+    for role in ("A", "B"):
+        await request("GET", f"/messages/conversations/{conversation}/messages", headers=auth[role])
+    return accounts, conversation
+
+
+def serve(dsn: str, database: str) -> None:
+    from backend.tests.postgres_test_support import open_isolated_database
+
+    if os.environ.get("TENNIS_API_ENV") != "development":
+        raise FixtureError("Set TENNIS_API_ENV=development explicitly for this fixture.")
+    run_id = secrets.token_hex(6)
+    schema = f"test_mobile_{run_id}"
+    with tempfile.TemporaryDirectory(prefix=f"tennis-mobile-{run_id}-") as tmp, socket.socket() as listener:
+        root = Path(tmp)
+        os.environ.update(
+            TENNIS_DATABASE_URL=dsn,
+            TENNIS_LOG_DIR=str(root / "logs"),
+            TENNIS_VIDEO_STORAGE_DIR=str(root / "videos"),
+            TENNIS_AVATAR_STORAGE_DIR=str(root / "avatars"),
+            TENNIS_MESSAGE_MEDIA_STORAGE_DIR=str(root / "messages"),
+            TENNIS_EXPORT_STORAGE_DIR=str(root / "exports"),
+            TENNIS_EXPORT_STORAGE_PROVIDER="test_file",
+            TENNIS_REALTIME_DISPATCHER_PROVIDER="process_local",
+            TENNIS_CV_SERVICE_URL="",
+            TENNIS_CV_CALLBACK_BASE_URL="",
+            TENNIS_COACHING_API_KEY="",
+            MESSAGE_PUSH_ENABLED="false",
+            MESSAGE_PUSH_FAKE_PROVIDER_ENABLED="false",
+            MESSAGE_PUSH_TOKEN_REGISTRATION_ENABLED="false",
+        )
+        from backend.app.core.config import settings
+
+        if not settings.is_development or settings.backend_host != "127.0.0.1" or settings.public_api_base_url != (
+            f"http://10.0.2.2:{settings.backend_port}"
+        ):
+            raise FixtureError("Use the development loopback network config in the AutoTest README.md.")
+        if not re.fullmatch(r"[0-9]{6}", settings.dev_sms_code):
+            raise FixtureError("The development code must match the Android six-digit input.")
+        listener.bind(("127.0.0.1", settings.backend_port))
+        check_namespace(dsn, database, schema, preflight=True)
+
+        # Exception traces and access logs can contain request payloads or connection details.
+        # Keep fixture output to safe stages/statuses; device evidence is captured separately.
+        logging.disable(logging.CRITICAL)
+        print(f"Preparing run_id={run_id} schema={schema}", flush=True)
+        previous_term = signal.signal(signal.SIGTERM, signal.default_int_handler)
+        try:
+            with open_isolated_database(schema):
+                from backend.app.core.database import get_connection
+
+                with get_connection() as connection:
+                    actual = connection.execute("SELECT current_database() AS db, current_schema() AS ns").fetchone()
+                    if (actual["db"], actual["ns"]) != (database, schema):
+                        raise FixtureError("Application pool did not resolve to this run's database and schema.")
+                from backend.app.main import app
+
+                accounts, conversation = asyncio.run(seed_accounts(app, run_id, settings.dev_sms_code))
+                fixture_path = root / "fixture.json"
+                descriptor = os.open(fixture_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+                    json.dump({
+                        "run_id": run_id, "schema": schema, "database": database,
+                        "accounts": accounts, "code": settings.dev_sms_code, "conversation_id": conversation,
+                    }, output)
+                print(f"Seeded run_id={run_id}; fixture={fixture_path}; port={settings.backend_port}", flush=True)
+                # Schema is already initialized. Keep unrelated video/location startup jobs off.
+                config = uvicorn.Config(app, lifespan="off", access_log=False, log_level="warning")
+                uvicorn.Server(config).run(sockets=[listener])
+        finally:
+            signal.signal(signal.SIGTERM, previous_term)
+            try:
+                check_namespace(dsn, database, schema)
+            except (FixtureError, psycopg.Error):
+                raise FixtureError(f"Teardown unconfirmed: run_id={run_id} schema={schema}. See cleanup instructions.") from None
+            print(f"Teardown verified: run_id={run_id} schema={schema} absent", flush=True)
+
+
+def verify(dsn: str, database: str, fixture_path: Path) -> None:
+    with fixture_path.open(encoding="utf-8") as stream:
+        if os.fstat(stream.fileno()).st_mode & 0o077:
+            raise FixtureError("Fixture file must be private (0600).")
+        fixture = json.load(stream)
+    run_id, schema = fixture["run_id"], fixture["schema"]
+    if not re.fullmatch(r"[0-9a-f]{12}", run_id) or schema != f"test_mobile_{run_id}" or fixture["database"] != database:
+        raise FixtureError("Fixture does not match this run and dedicated database.")
+    conversation = fixture["conversation_id"]
+    sender = fixture["accounts"]["A"]["user_id"]
+    recipient = fixture["accounts"]["B"]["user_id"]
+    with psycopg.connect(dsn) as connection:
+        connection.execute("SET TRANSACTION READ ONLY")
+        connection.execute("SET LOCAL statement_timeout = '5s'")
+        members = connection.execute(sql.SQL(
+            "SELECT user_id FROM {} WHERE conversation_id = %s AND status = 'active'"
+        ).format(sql.Identifier(schema, "chat_conversation_members")), (conversation,)).fetchall()
+        rows = connection.execute(sql.SQL(
+            "SELECT message_id, client_message_id, sender_user_id, conversation_id, message_type, status "
+            "FROM {} WHERE text_content = %s LIMIT 2"
+        ).format(sql.Identifier(schema, "chat_messages")), (f"mobile-e2e-{run_id}",)).fetchall()
+    if len(members) != 2 or {row[0] for row in members} != {sender, recipient}:
+        raise FixtureError("Active conversation members do not match A/B.")
+    if len(rows) != 1:
+        raise FixtureError(f"Expected one persisted run message; found {'at least 2' if len(rows) == 2 else '0'}.")
+    message_id, client_id, *actual = rows[0]
+    if actual != [sender, conversation, "text", "sent"] or not client_id:
+        raise FixtureError("Persisted message sender, conversation, type, status or client ID differs.")
+    print(json.dumps({"run_id": run_id, "schema": schema, "count": 1,
+                      "message_id": message_id, "client_message_id": client_id}))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app-repo", required=True, type=Path, help="Product checkout supplying backend/ and shared/")
+    subcommands = parser.add_subparsers(dest="action", required=True)
+    subcommands.add_parser("serve")
+    subcommands.add_parser("verify").add_argument("fixture", type=Path)
+    args = parser.parse_args()
+    try:
+        app_repo = args.app_repo.expanduser().resolve()
+        if not (app_repo / "backend/tests/postgres_test_support.py").is_file():
+            raise FixtureError("--app-repo must point to the tennis product checkout.")
+        sys.path.insert(0, str(app_repo))
+        dsn, database = local_database()
+        if args.action == "serve":
+            serve(dsn, database)
+        else:
+            verify(dsn, database, args.fixture)
+    except KeyboardInterrupt:
+        return 130
+    except FixtureError as error:
+        print(f"Mobile fixture: {error}", file=sys.stderr)
+        return 1
+    except Exception as error:
+        print(f"Mobile fixture failed ({type(error).__name__}); check the local DB, loopback config and port.",
+              file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
