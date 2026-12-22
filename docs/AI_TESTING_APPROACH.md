@@ -55,4 +55,4 @@ AutoTest 维护测试行为与适配代码，产品 checkout 提供 App build、
 - 在同一游客任务上执行一次 Agent + Maestro MCP PoC，记录页面观察、工具调用、耗时、模型调用量、误操作与最终断言，确认会话释放后 CLI 可以接管。
 - 连续完成前台双账号消息，再执行独立后台恢复。成功率统计只计真实设备执行。
 
-本轮核对 Maestro 2.14.0 README 和固定 release 源码中的 McpCommand、InspectScreenTool、TakeScreenshotTool 与 RunTool，也读取公司 GitLab Mobile Mirror 的 MCP、Agent 授权、业务 fixture 与证据边界文档，并核对 Midscene、Appium MCP、Detox 和 React Native 测试官方资料。用户级 Codex 已注册 Maestro MCP，Agent 发现 list_devices 后尝试调用，但非交互执行以 `interactive approval is unavailable in exec mode` 取消。当前没有 Android 设备；Agent 设备操作和模型调用量均未实测。公司 KStack 链接跳转 SSO，本轮无法读取正文。
+本轮核对 Maestro 2.14.0 MCP、公司 GitLab Mobile Mirror、Android/iOS 主站测试目录和公开的 Appium MCP、Detox、React Native testing、Midscene 资料。用户级 Codex 已注册 Maestro MCP，但当前 Agent 工具目录没有 Maestro。此前非交互 `codex exec` 的 list_devices 调用以 `interactive approval is unavailable in exec mode` 取消。Android SDK 36 工具和镜像已校验安装，license 尚未由用户接受，因此没有 AVD。Expo `applicationId`/APK 仍缺。KStack 和主站内部自动化接入文档均重定向公司 SSO，本轮没有读到正文。

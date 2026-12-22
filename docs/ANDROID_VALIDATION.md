@@ -1,6 +1,6 @@
 # Android 跨仓验收与设备接续
 
-产品兼容基线为 [b6b157f](https://github.com/annanliannan/tennis_data_master_app/commit/b6b157f315fba9dbb9f25f39eff4bc38b9d913cd)。AutoTest 本轮开始时为 0c27761，API probe 原始证据见 [9dfc0de](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/9dfc0de395ed8c2f0c8fe5de09d6bf01ee3b0c01)，设备交接材料见 [976877d](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/976877d22123a7f55fc3a5056a7a20356d0ac431)。本轮开始时 AutoTest 和产品工作区均干净。
+产品兼容基线为 [b6b157f](https://github.com/annanliannan/tennis_data_master_app/commit/b6b157f315fba9dbb9f25f39eff4bc38b9d913cd)。Android SDK Gate 0 收据和回归提交为 [b473858](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/b4738585cf965f55614efe5a8ad8af576f009cf5)。较早 API probe 原始证据见 [9dfc0de](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/9dfc0de395ed8c2f0c8fe5de09d6bf01ee3b0c01)，设备交接材料见 [976877d](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/976877d22123a7f55fc3a5056a7a20356d0ac431)。
 
 公司 GitLab `kwai-mobile-mirror` 的 MCP 审批、Agent 登记测试、设备 owner、只读 verifier 和 fixture 清理设计调研见[研究记录](RESEARCH_AND_NEXT_PHASE.md)。用户提供的 KStack 文档当前重定向公司 SSO，无法读取正文，尚未纳入技术结论。
 

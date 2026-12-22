@@ -2,11 +2,18 @@
 
 ## 调研范围与可访问性
 
-本轮读取了本机公司 GitLab checkout `kwai-mobile-mirror`，当前 checkout 为 `feat/run-failure-followups`，HEAD `60401be`。参考项目文档、规格、架构决策和测试夹具实现。主要来源包括 `README.zh-CN.md`、`docs/capabilities.md`、`docs/adoption-guide.md`、`docs/mcp-hosts.md`、`docs/agent-test-run-control.md`、`docs/business-test-fixture.md`，以及 ADR 0011、0012。该 checkout 是工程参考，项目版本与其测试结论只适用于该仓库声明的环境和场景。
+本轮读取了本机公司 GitLab checkout `kwai-mobile-mirror`，分支 `feat/run-failure-followups`，HEAD `60401be`；Android 客户端 checkout `android-client`，分支 `develop/DEV_14.11.40`，HEAD `ef4523f9`；iOS 客户端 checkout `ios-client`，分支 `develop/DEV_14.11.40`，HEAD `ea875126`。这些是本机实际可读的三个相关仓库，不能据此认定已检索公司全部权限仓库。Mobile Mirror 参考文档、规格、ADR 和测试夹具。Android/iOS 主站只用于盘点测试资产和内部文档入口，没有尝试构建或运行主站测试，也没有拷贝内部实现。
 
 用户提供的 KStack 文档 URL 在当前网络请求中重定向到公司 SSO，当前会话没有可用的 KStack 或企业文档连接器，未能读取正文。没有把文档标题或 URL 推断成技术结论，也没有在仓库记录任何认证材料。后续窗口若具备已登录文档访问，可先核对该文档的实际产品名、版本、权限模型和引用范围，再决定是否补充。
 
-本机可检查到的公司代码参考以 `kwai-mobile-mirror` 为主。本轮没有公司 GitLab 全项目搜索索引，无法证明已枚举用户有权限访问的所有项目。以下是对已读取仓库的具体研究，不代表公司全部测试系统的完整目录。
+本机 GitLab 还没有供本会话使用的全项目搜索工具。本机 checkout 之外的仓库、远端尚未拉取的更新和访问受限文档不能确认。以下研究对这三个可读 checkout 的具体范围负责，不表示已完成用户全部权限仓库枚举。
+
+### 主站客户端仓库能确认的事实
+
+- Android 主站 README 提供公司内部[自动化测试接入和使用](https://docs.corp.kuaishou.com/d/home/fcABTfRKDVQt2D0QFIGBaoevF)入口。`ks-testing` 可见 `auto-test`、`framework-test`、test utils、instrumentation/Robolectric/Espresso 测试和 River test config/Executor/跨 DSL 等模块。它表明主站具有原生单元、instrumentation 和测试工具分层。由于没有读取内部接入文档正文，不推测它当前使用的设备农场、用例编排、账号注入或结果平台。
+- iOS 主站 README 也列有公司自动化测试接入资料。checkout 可见 XCTest 风格模块、KIF 测试和组件级测试目录。大仓文件和流程绑定 iOS 主站工程，不应当作 Expo/React Native 测试仓库模板。
+- Android Gradle 的主站 `applicationId` 是 `com.smile.gifmaker`，只属于主站。它与 tennis Expo App 无关，不能用于对方 build 或 Maestro appId。
+- 两个 README 暴露的内部测试文档和用户给出的 KStack 页面均受公司 SSO 限制。代码里存在测试模块只能证明目录与依赖存在，不能证明某个内部平台当前可用或授权可复用。
 
 公开上游参考使用正式项目与文档：
 
@@ -37,13 +44,15 @@ Mobile Mirror 使用 Appium/MirrorService、自有工作台、Agent 工具和证
 
 Mobile Mirror 的通用报告、证据 hash、套件 journal 和跨次对照也远超当前首个游客/Messages gate。当前只需要记录 Maestro 现有 JUnit/debug/screenshots、build/hash、设备代号、run_id、verifier 和 teardown 回读。若后续需要多人共享历史报告，再基于真实用法补不可变证据清单与脱敏流程。
 
+Android/iOS 主站测试模块和 KStack/内部自动化接入文档不直接复用：主站有独立 applicationId、Gradle/Xcode 构建、内部测试依赖和访问规则。能转化为本项目设计检查项的是分层覆盖、开发测试构建身份、可注入合成数据、可验证的 runner 与结果报告；要确认具体做法，需读到 KStack 正文并核实其是否支持本项目账号、Expo build 和当前开发环境。不能从主站测试目录推断出 KStack API 或迁用权限。
+
 ## 对 AutoTest 路线的调整
 
-1. 继续以 Maestro 2.14.0 做固定 UI 流程，不因为公司仓库也使用 Appium 就切换引擎。明确 Appium、Detox 和 Midscene 的触发条件，发生具体能力缺口后做同场景、同构建、同设备对照。
+1. 继续以 Maestro 2.14.0 做固定 UI 流程，不因公司原生主站使用不同测试层或 Mobile Mirror 使用 Appium 就更换引擎。明确 Appium、Detox 和 Midscene 的触发条件，发生具体能力缺口后做同场景、同构建、同设备对照。
 2. AI PoC 必须先验证当前交互 Agent 的工具目录确实包含 Maestro，并通过宿主正常交互式审批调用。`codex exec` 中的 `interactive approval is unavailable in exec mode` 是非交互审批阻断。不能通过跳过审批、永久改成自动批准或把协议探针计作设备操作来绕过。
 3. PoC 仅允许本地游客页面观察和导航。消息流程写入后端，仍由固定 runner 执行。Agent 不获得数据库凭据、fixture 文件内容或自由调用 API 的能力。
 4. 用当前 fixture 为前台消息做两台设备正向 UI 检查与独立只读 verifier。先验证 B 登录和空会话，再由 A 发一个唯一 run_id，B 确认正文，之后确认仅一条服务端记录及清理完成。后台恢复用新 fixture/new run_id，与前台结果分别报告。
-5. 产品方先确定 Expo 正式 Android applicationId、构建配置或可核验来源的 debug APK。Android SDK 下载恢复后才准备设备。最初游客 PoC 可使用一台模拟器；双账号场景才需要两台。安装包的 build origin、内部包名、签名与 API origin 都要留下证据。
+5. 产品方先确定 Expo 正式 Android applicationId、构建配置或可核验来源的 debug APK。Google 官方 SDK 包现已安装，但 system-image license 尚未由用户接受，不能创建 AVD。用户在交互终端审阅并决定条款后，再准备设备。最初游客 PoC 可使用一台模拟器；双账号场景才需要两台。安装包的 build origin、内部包名、签名与 API origin 都要留下证据。
 6. 现有 AutoTest 13 项和产品 App 76 项测试可先做静态基线。产品消息静态检查的 async-storage 断言失败继续标为基线缺口，不扩成无关产品代码修改。
 
 ## 下一阶段执行出口
@@ -51,7 +60,8 @@ Mobile Mirror 的通用报告、证据 hash、套件 journal 和跨次对照也�
 | 阶段 | 进入条件 | 通过证据 | 失败或阻塞时的状态 |
 | --- | --- | --- | --- |
 | 环境复核 | AutoTest main、产品 checkout 与工具版本可读取 | 版本、工作区状态、flow syntax 和回归记录 | 只记录阻塞，沿用已有后端 probe，不重复无变化的写测试 |
-| 构建身份与 Android | 产品方提供 applicationId/配置或来源可信 APK，Android SDK 与 AVD 可用 | APK 内部 ID、来源、签名、SHA-256、Android/serial | 不猜包名、不使用竞赛 Capacitor ID；停在该 gate |
+| 产品身份与 SDK 许可 | 产品方提供 applicationId/配置或来源可信 APK；用户自行审阅并接受所需 Android image license | Expo 配置与 APK 内部 ID 匹配；license 已由用户决定；SDK 安装回读 | 不猜包名、不使用竞赛 Capacitor ID；没有 license 决定则不创建 AVD |
+| Android AVD 与构建 | 已创建专用 AVD；产品来源可信的 build 可安装 | APK 来源、签名、SHA-256、Android/serial、API origin | 应用或设备条件缺失时留在 Gate 0 |
 | 游客固定流程 | 已装可信 APK 的单台专用 AVD | Maestro JUnit、步骤日志和实际截图 | 保留首个失败和产物，再决定有界复跑 |
 | Agent + Maestro PoC | 交互会话公开工具，宿主审批已生效，游客 smoke 通过 | Agent 真实调用 inspect/run、实际页面断言，退出后 CLI 能接管 | 若 MCP 审批不能在该会话交互完成则标未执行，不降级成 CLI 冒充 AI |
 | 双设备前台消息 | 同 APK 安装在 A/B、fixture health 正常 | 两端 UI 证据、A/B 身份、唯一 DB 记录、teardown 回读 | 发送结果不明时查询，不自动重发；隔离异常 fixture |
@@ -61,6 +71,7 @@ Mobile Mirror 的通用报告、证据 hash、套件 journal 和跨次对照也�
 
 ## 来源定位
 
-- 公司 GitLab `kwai-mobile-mirror`：[`agent-test-run-control.md`](https://git.corp.kuaishou.com/merchant-dynamic/kwai-mobile-mirror/-/blob/feat/run-failure-followups/docs/agent-test-run-control.md)（登记测试、requestId 幂等、证据授权）；[`business-test-fixture.md`](https://git.corp.kuaishou.com/merchant-dynamic/kwai-mobile-mirror/-/blob/feat/run-failure-followups/docs/business-test-fixture.md)（合成业务、只读验证与按 ID 清理）；[`mcp-hosts.md`](https://git.corp.kuaishou.com/merchant-dynamic/kwai-mobile-mirror/-/blob/feat/run-failure-followups/docs/mcp-hosts.md)（Codex 审批及非交互调用限制）；[`adoption-guide.md`](https://git.corp.kuaishou.com/merchant-dynamic/kwai-mobile-mirror/-/blob/feat/run-failure-followups/docs/adoption-guide.md)（Mock、固定 YAML、业务真值分级）；[ADR 0011](https://git.corp.kuaishou.com/merchant-dynamic/kwai-mobile-mirror/-/blob/feat/run-failure-followups/docs/decisions/0011-plugin-friendly-application-runtime.md)、[ADR 0012](https://git.corp.kuaishou.com/merchant-dynamic/kwai-mobile-mirror/-/blob/feat/run-failure-followups/docs/decisions/0012-evidence-consumer-and-executor-boundaries.md)（设备 runtime、执行消息和证据引用边界）。
+- 公司 GitLab [Mobile Mirror](https://git.corp.kuaishou.com/merchant-dynamic/kwai-mobile-mirror)：[`agent-test-run-control.md`](https://git.corp.kuaishou.com/merchant-dynamic/kwai-mobile-mirror/-/blob/feat/run-failure-followups/docs/agent-test-run-control.md)（登记测试、requestId 幂等、证据授权）；[`business-test-fixture.md`](https://git.corp.kuaishou.com/merchant-dynamic/kwai-mobile-mirror/-/blob/feat/run-failure-followups/docs/business-test-fixture.md)（合成业务、只读验证与按 ID 清理）；[`mcp-hosts.md`](https://git.corp.kuaishou.com/merchant-dynamic/kwai-mobile-mirror/-/blob/feat/run-failure-followups/docs/mcp-hosts.md)（Codex 审批及非交互调用限制）；[`adoption-guide.md`](https://git.corp.kuaishou.com/merchant-dynamic/kwai-mobile-mirror/-/blob/feat/run-failure-followups/docs/adoption-guide.md)（Mock、固定 YAML、业务真值分级）；[ADR 0011](https://git.corp.kuaishou.com/merchant-dynamic/kwai-mobile-mirror/-/blob/feat/run-failure-followups/docs/decisions/0011-plugin-friendly-application-runtime.md)、[ADR 0012](https://git.corp.kuaishou.com/merchant-dynamic/kwai-mobile-mirror/-/blob/feat/run-failure-followups/docs/decisions/0012-evidence-consumer-and-executor-boundaries.md)（设备 runtime、执行消息和证据引用边界）。
+- 公司 GitLab [Android 主站 README](https://git.corp.kuaishou.com/gif/android-client/-/blob/develop/DEV_14.11.40/README.md) 链接内部自动化测试接入资料，仓库可读 `ks-testing/` 原生测试模块；[iOS 主站 README](https://git.corp.kuaishou.com/ios/ios-client/-/blob/develop/DEV_14.11.40/README.md) 链接 iOS 自动化测试资料，可读 XCTest/KIF 相关测试目录。内部文档正文本轮未能访问。
 - 公开项目：Maestro、Appium、Appium MCP、Detox、React Native testing、Midscene，详见本节上方链接。
 - 公司 KStack 文档：链接要求公司 SSO；当前无可读取的正文，不列为已核验技术来源。

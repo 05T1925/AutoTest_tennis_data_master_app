@@ -84,7 +84,7 @@ CLI 握手预检不会自动注册工具到 Codex 或其他 AI host。按 Maestr
 
 ## 从 AutoTest 执行
 
-公司 GitLab 与开源工具调研、下一阶段分阶段 gate 见[研究记录](docs/RESEARCH_AND_NEXT_PHASE.md)。
+公司 GitLab、KStack 可访问性及开源工具调研、下一阶段分阶段 gate 见[研究记录](docs/RESEARCH_AND_NEXT_PHASE.md)。
 
 以下命令在 AutoTest 根目录执行。游客 smoke 使用 ANDROID_SERIAL 指定专用设备并清除该 App 本地状态。
 
