@@ -1,18 +1,19 @@
 # 下一阶段执行提示语：首个真实 Android AI PoC
 
-在 AutoTest 主仓继续测试开发，并完成首个 Android AI 设备操作 PoC 和设备回归。读取 AGENTS.md、README.md、PROJECT_ARCHITECTURE.md、AUTOMATION_TEST_STRATEGY.md、docs/AI_TESTING_APPROACH.md 与 docs/ANDROID_VALIDATION.md。
+在 AutoTest 主仓继续测试开发，并完成首个 Android AI 设备操作 PoC 和设备回归。读取 AGENTS.md、README.md、PROJECT_ARCHITECTURE.md、AUTOMATION_TEST_STRATEGY.md、docs/AI_TESTING_APPROACH.md、docs/ANDROID_VALIDATION.md 与 docs/RESEARCH_AND_NEXT_PHASE.md。
 
 测试 flow、运行器、fixture adapter 和验收文档优先在 AutoTest 开发。产品 checkout 作为明确指定的 App/API 来源。产品侧缺陷或必要 testID 另作最小变更。
 
 ## 已完成基线
 
-- AutoTest 当前已推送基线为 976877d，API probe 的独立证据和原始执行结果来自 9dfc0de。开始前确认 main HEAD 与产品 checkout 状态，保留工作区改动。
+- AutoTest 当前已推送基线为 93ef616，API probe 的独立证据和原始执行结果来自 9dfc0de。开始前确认 main HEAD 与产品 checkout 状态，保留工作区改动。
 - 产品兼容基线为 codex/app-android-message-flows 的 b6b157f，含 login-verification-code 和 player-messages-tab 两处定位支持。
 - AutoTest 已有七个 Maestro flow、游客与双设备运行器、mobile message fixture、跨仓 API probe 和 13 项运行器/API probe 防护测试。
 - 9dfc0de 的 probe 已在专用 PostgreSQL 17 空库实际通过。空会话核验/匿名 401、A API 发一次、B 认证读取、只读 verifier、SIGTERM 后 schema 与凭据目录独立清理均通过。run_id 为 6825403a598b，backend-probe client ID 是 API probe 生成，不是 App 发送证据。没有代码或产品基线变化时不要重复 probe。
-- Maestro 2.14.0 官方 CLI 已校验，七个 YAML 语法通过。MCP stdio initialize、tools/list、list_devices 通过，但 Android 连接设备数为 0。Agent 没有调用屏幕工具，协议预检不是 AI PoC。
-- Expo App 没有可信 applicationId 或可验证来源的 APK。竞赛分支里的 Capacitor 包名属于另一 App，不能拿来用。本机上一轮只有 API 30，下载 Google 组件超时，Emulator/API 36/两台 AVD 未就绪。开始时重新核实。
-- 一项既有产品消息静态断言因缺少 async-storage 字符串失败，代码没有改动。重跑时记录基线，不扩大到无关产品修复。
+- Maestro 2.14.0 官方 CLI 已安装到用户目录并注册到 Codex，七个 YAML 语法通过。Agent 工具目录发现 list_devices，但 `codex exec` 中的调用被取消，原因是 `interactive approval is unavailable in exec mode`。不是 AI PoC。
+- Expo App 没有可信 applicationId 或可验证来源的 APK。本机没有已连接 Android 设备，SDK 只有 API 30，官方仓库请求失败；Emulator/API 36/Build Tools 36/NDK 27.1 未就绪。开始时重新核实。
+- 产品本轮 TypeScript、网络配置 8 项、App Node 76 项通过；消息静态脚本 21 项通过、1 项失败，失败是未改动基线中的 async-storage 字符串断言。重跑时按现状记录，不扩大到无关产品修复。
+- 公司 GitLab Mobile Mirror 的调研与可复用边界见 docs/RESEARCH_AND_NEXT_PHASE.md。该项目的 Appium/MirrorService 不迁入本项目；复用设备 owner、Agent 审批、登记流程、业务 verifier 和清理分层。提供的 KStack 文档受 SSO 保护，本轮未读到正文。
 
 ## 工作方式
 
@@ -34,7 +35,7 @@
 
 ## Gate 1：游客 UI 和 CLI 回归
 
-1. 运行 13 项 AutoTest unittest、三个 Python 入口的 --help、Python compile、Bash syntax、产品 TypeScript 与相关 App 检查。既有消息静态断言失败单独记录。
+1. 运行 13 项 AutoTest unittest、三个 Python 入口的 --help、Python compile、Bash syntax、产品 TypeScript、网络配置测试、App Node 测试和消息静态检查。既有消息静态断言 21 通过/1 失败单独记录。
 2. 取得可信应用 ID 与可安装 build 后构建 App。Metro、Expo config 和本地 API origin 一致。相同 debug build 安装到 A/B，记录 APK SHA-256、Android 版本与设备别名。
 3. 在 AutoTest 根目录运行 Maestro check-syntax maestro/android-guest-smoke.yaml maestro/message/*.yaml。语法结果单独报告。
 4. 选择 A 设备运行 bash scripts/run-android-smoke.sh "$APP_REPO"。保留实际 JUnit/debug/截图/log。失败时定位最早错误后有界重跑。
@@ -43,8 +44,8 @@
 
 Maestro 2.14.0 MCP 通过 stdio 提供 list_devices、inspect_screen、take_screenshot 与 run。AI host 需要预先注册 server 才会向当前 Agent 暴露这些工具。单独跑 CLI initialize/tools/list/list_devices 不代表 Agent 会话已接入。[官方 MCP 接入文档](https://docs.maestro.dev/get-started/maestro-mcp)
 
-1. 在本机 AI host 注册绝对路径命令 maestro mcp --no-viewer --working-dir <AutoTest 根目录>，向子进程提供 JDK 17 和 Android SDK 环境，再重载 host。不要把用户目录中的私有 MCP 配置提交到 Git。
-2. 先确认当前 Agent tool list 中真的有 Maestro 的 list_devices、inspect_screen、take_screenshot 和 run。若运行平台不能提供此 stdio server 给 Agent，AI PoC 标记未执行，不用人工 CLI 操作冒充。
+1. Maestro 已在用户级 Codex 注册。本地 server 配置不需要重复写入或提交。先确认当前交互式 Agent 工具目录可见 list_devices、inspect_screen、take_screenshot 和 run。
+2. 使用可显示并完成宿主交互审批的 Agent 会话调用工具。`codex exec` 不能显示 interactive approval，不能用它尝试真机写动作，也不能永久把真机 MCP 改为自动批准。若当前运行窗口无法批准，记录为宿主交互门禁未满足并停止设备操作。
 3. Gate 1 游客 smoke 通过后，给 Agent 一个专用空白 AVD。目标仅为游客打开关注、进入登录页、关闭后返回，不输入账号、不发写请求。
 4. Agent 先 list_devices，选择一个真实 device_id。每次操作前后用 inspect_screen 读取最新无障碍树。只有树无法表达状态时才截图。selector 必须来自实际页面，不生成虚构文案。
 5. 用 MCP run 执行小步点击和有界页面断言。页面变化后重新观察。PoC 操作轨迹、工具名、设备别名、断言、耗时和截图存私有 artifacts。模型用量若 host 不提供则写 unavailable。

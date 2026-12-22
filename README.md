@@ -80,9 +80,11 @@ adb -s "$ANDROID_SERIAL_B" install -r "$APP_REPO/app/android/app/build/outputs/a
 
 CLI 握手预检不会自动注册工具到 Codex 或其他 AI host。按 Maestro 2.14.0 官方 [MCP setup](https://docs.maestro.dev/get-started/maestro-mcp) 在本机 host 设置中注册 stdio server。command 指向已校验安装目录中的 maestro 绝对路径，args 使用 mcp、--no-viewer 和 --working-dir 加 AutoTest 绝对路径。env 提供 JAVA_HOME、ANDROID_HOME 及 platform-tools/emulator PATH。重载 host 后确认 Agent 工具目录出现 list_devices、inspect_screen、take_screenshot 和 run。用户 home 下的 MCP 配置不要提交到仓库。
 
-若 Agent 工具目录没有这些工具，host 尚未把 Maestro MCP 提供给 Agent。完成注册和重载后再执行 AI PoC。
+若 Agent 工具目录没有这些工具，先检查用户级 server 注册与 host 重载。真机控制使用能显示交互审批的 Agent 会话，非交互 `codex exec` 不会完成设备写动作审批。
 
 ## 从 AutoTest 执行
+
+公司 GitLab 与开源工具调研、下一阶段分阶段 gate 见[研究记录](docs/RESEARCH_AND_NEXT_PHASE.md)。
 
 以下命令在 AutoTest 根目录执行。游客 smoke 使用 ANDROID_SERIAL 指定专用设备并清除该 App 本地状态。
 

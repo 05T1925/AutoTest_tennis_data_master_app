@@ -30,7 +30,7 @@ Midscene 官方 README 说明其视觉模型操作、自然语言用例与报告
 
 Appium MCP 官方 README 提供设备 session、截图、UI 交互和测试生成能力。引入后还需管理 Appium server/driver 生命周期。同一设备在任一时刻由一个执行器控制，Agent 探索和 CLI 回归之间显式释放执行器，记录 device_id。[Appium MCP](https://github.com/appium/appium-mcp)
 
-公司本地 Mobile Mirror 资料提供了设备归属、业务独立核验和清理回读的工程参考。当前实现沿用这些原则，测试仓库依赖均为产品自身模块或公开工具，未引入公司私有运行时。
+公司本地 `kwai-mobile-mirror` GitLab checkout 提供了设备 owner、登记测试白名单、Agent 审批、只读业务真值和清理回读的参考。我们借鉴其边界设计，继续由 Maestro 执行固定 flow，未引入 Mobile Mirror 的 Appium provider 或运行时。调研来源、复用决策及下一阶段 gate 见[公司与开源方案调研](RESEARCH_AND_NEXT_PHASE.md)。
 
 ## 以消息为例的执行过程
 
@@ -55,4 +55,4 @@ AutoTest 维护测试行为与适配代码，产品 checkout 提供 App build、
 - 在同一游客任务上执行一次 Agent + Maestro MCP PoC，记录页面观察、工具调用、耗时、模型调用量、误操作与最终断言，确认会话释放后 CLI 可以接管。
 - 连续完成前台双账号消息，再执行独立后台恢复。成功率统计只计真实设备执行。
 
-本轮核对 Maestro 2.14.0 README 和固定 release 源码中的 McpCommand、InspectScreenTool、TakeScreenshotTool 与 RunTool，也核对 Midscene 和 Appium MCP 官方 README。Maestro stdio preflight 已通过，但本机 AI host 尚未注册，Android 设备数为 0。Agent 设备操作和模型调用量均未实测。
+本轮核对 Maestro 2.14.0 README 和固定 release 源码中的 McpCommand、InspectScreenTool、TakeScreenshotTool 与 RunTool，也读取公司 GitLab Mobile Mirror 的 MCP、Agent 授权、业务 fixture 与证据边界文档，并核对 Midscene、Appium MCP、Detox 和 React Native 测试官方资料。用户级 Codex 已注册 Maestro MCP，Agent 发现 list_devices 后尝试调用，但非交互执行以 `interactive approval is unavailable in exec mode` 取消。当前没有 Android 设备；Agent 设备操作和模型调用量均未实测。公司 KStack 链接跳转 SSO，本轮无法读取正文。
