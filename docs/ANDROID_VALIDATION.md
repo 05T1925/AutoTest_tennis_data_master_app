@@ -1,6 +1,6 @@
 # Android 跨仓验收与设备接续
 
-产品兼容基线为 [b6b157f](https://github.com/annanliannan/tennis_data_master_app/commit/b6b157f315fba9dbb9f25f39eff4bc38b9d913cd)。Android SDK Gate 0 收据和回归提交为 [b473858](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/b4738585cf965f55614efe5a8ad8af576f009cf5)。较早 API probe 原始证据见 [9dfc0de](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/9dfc0de395ed8c2f0c8fe5de09d6bf01ee3b0c01)，设备交接材料见 [976877d](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/976877d22123a7f55fc3a5056a7a20356d0ac431)。
+产品兼容基线为 [b6b157f](https://github.com/annanliannan/tennis_data_master_app/commit/b6b157f315fba9dbb9f25f39eff4bc38b9d913cd)。本轮开始时 AutoTest 为 2723b0d，工作区干净且 main 与 origin/main 相同；产品 b6b157f 工作区干净。Android SDK Gate 0 收据与上一轮回归见 [b473858](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/b4738585cf965f55614efe5a8ad8af576f009cf5)。较早 API probe 原始证据见 [9dfc0de](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/9dfc0de395ed8c2f0c8fe5de09d6bf01ee3b0c01)，设备交接材料见 [976877d](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/976877d22123a7f55fc3a5056a7a20356d0ac431)。
 
 公司 GitLab `kwai-mobile-mirror` 的 MCP 审批、Agent 登记测试、设备 owner、只读 verifier 和 fixture 清理设计调研见[研究记录](RESEARCH_AND_NEXT_PHASE.md)。用户提供的 KStack 文档当前重定向公司 SSO，无法读取正文，尚未纳入技术结论。
 
@@ -17,8 +17,9 @@
 | Emulator 与 AVD | Hypervisor.Framework 检查通过。system image license 尚未由用户接受，故未创建 AVD；Expo App 正式 applicationId/APK 也缺失，按 Gate 0 停在设备操作前 |
 | Android 游客、双端前台及后台 | 未执行。没有 Expo App 的可信 applicationId 或可验证来源 APK，也没有已启动 AVD |
 | Android SDK 下载与安装 | 默认 dl.google.com 连接超时；Google 官方备用域名 dl-ssl.google.com 可访问。五个 SDK archive 均通过官方 metadata 的大小与 SHA-1 校验；安装后 source.properties 版本匹配 |
+| 本轮复核 | 独立运行 40 项检查，39 项通过；唯一失败是既有 message_send_resilience_static async-storage 字符串断言。完整命令、退出码和日志在私有 artifacts/validation/20261222T094619Z-current-recheck-xwjhttk4/ |
 
-API 探针证据在私有 artifacts/backend/message-probe-*/result.json；MCP、SDK 和 Gate 0 结果在 artifacts/validation/。本轮总收据为 artifacts/validation/20261222T073250Z-android-gate-r_u_u3ek/gate-status.json。此前 API run_id 为 6825403a598b，消息键使用 backend-probe 前缀，明确表示 API 探针生成。App 和后端隔离配置的 API origin 均验证为 http://10.0.2.2:18080，后端只监听 127.0.0.1:18080。没有设备 build、截图、JUnit 或模型设备操作量。API probe 已于 9dfc0de 推送；adapter 和产品兼容基线未变化，本轮没有重复。
+API 探针证据在私有 artifacts/backend/message-probe-*/result.json；MCP、SDK 和 Gate 0 结果在 artifacts/validation/。本轮复核收据见 artifacts/validation/20261222T094619Z-current-recheck-xwjhttk4/result.json 和 current-gate-summary.json。此前 API run_id 为 6825403a598b，消息键使用 backend-probe 前缀，明确表示 API 探针生成。App 和后端隔离配置的 API origin 均验证为 http://10.0.2.2:18080，后端只监听 127.0.0.1:18080。没有设备 build、截图、JUnit 或模型设备操作量。API probe 已于 9dfc0de 推送；adapter 和产品兼容基线未变化，本轮没有重复。
 
 已查看产品 HEAD、GitHub main 和竞赛发布分支、GitHub Releases 与 Actions artifacts。竞赛分支的原生配置属于独立 Capacitor App，不能复用给 Expo App。Expo 配置无 android.package、iOS bundle identifier 或 EAS project ID；当前没有 EAS 项目关联或云构建。请从产品方取得正式 Expo Android applicationId 和构建来源，或取得可验证来源的 APK 后再构建/安装。
 
@@ -34,7 +35,7 @@ maestro --version
 maestro check-syntax maestro/android-guest-smoke.yaml maestro/message/*.yaml
 ~~~
 
-Android SDK Manager 的 dl.google.com 默认主机和重定向域名连接超时；Google 官方备用域名 dl-ssl.google.com 可访问。已保存官方 metadata，按 archive size 与 SHA-1 分段获取，再校验完整 archive、SHA-256 和 source.properties 版本后安装。Platform 36 r02、Build Tools 36.0.0、Emulator 37.3.10、NDK 27.1.12297006 和 Google APIs arm64-v8a image revision 7 已就绪。每个 archive 的 SHA-256 与安装回读见私有 artifacts/validation/20261222T073250Z-android-gate-r_u_u3ek/sdk-install-results.json。Hypervisor.Framework 检查通过。SDK image license 尚未由用户接受；可在交互终端执行 sdkmanager --licenses 阅读条款并由用户决定，之后才创建 AVD。
+五个 SDK 组件仍已安装并核对版本/档案 SHA-1、SHA-256：Platform 36 r02、Build Tools 36.0.0、Emulator 37.3.10、NDK 27.1.12297006、Google APIs arm64-v8a image revision 7。source.properties 与校验记录见 artifacts/validation/20261222T073250Z-android-gate-r_u_u3ek/sdk-install-results.json。android-sdk-arm-dbt-license 文件不存在，且 AVD 列表为空。仅当用户在交互终端自行阅读条款并决定接受后，才运行 sdkmanager --licenses 并创建 AVD；本轮不自动回答该许可。
 
 ~~~bash
 export ANDROID_HOME="$HOME/Library/Android/sdk"
