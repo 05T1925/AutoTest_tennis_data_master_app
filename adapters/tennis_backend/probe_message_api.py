@@ -1,4 +1,4 @@
-"""Exercise the AutoTest fixture over loopback HTTP; never touches Android."""
+"""Exercise a platform-specific AutoTest fixture over host loopback HTTP."""
 
 import argparse
 import http.client
@@ -13,7 +13,8 @@ import time
 from pathlib import Path
 from uuid import UUID
 
-from mobile_message_fixture import FixtureError, check_namespace, local_database
+from local_network import PLATFORMS, NetworkError, matching_network
+from mobile_message_fixture import FixtureError, check_cleanup, local_database
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,25 +22,18 @@ FIXTURE = Path(__file__).with_name("mobile_message_fixture.py")
 HEALTH = {"status": "ok", "environment": "development", "database": "ok"}
 
 
+def resolve_network(app_repo, platform):
+    try:
+        return matching_network(
+            app_repo, os.environ.get("TENNIS_APP_NETWORK_CONFIG", ""), platform
+        )
+    except NetworkError as error:
+        raise FixtureError(str(error)) from None
+
+
 def require(condition, message):
     if not condition:
         raise FixtureError(message)
-
-
-def network_port(app_repo):
-    def endpoint(path):
-        config = json.loads(path.read_text(encoding="utf-8-sig"))
-        return config["backend"]["host"], config["backend"]["port"], config["public"]["apiBaseUrl"]
-
-    override = Path(os.environ.get("TENNIS_APP_NETWORK_CONFIG", ""))
-    require(override.is_absolute() and override.is_file(), "Set TENNIS_APP_NETWORK_CONFIG to an absolute file.")
-    backend = app_repo / "config/network.json"
-    require(backend.is_file(), "Prepare the product checkout's local config/network.json first.")
-    host, port, origin = endpoint(backend)
-    require(host == "127.0.0.1" and type(port) is int and 1 <= port <= 65535
-            and origin == f"http://10.0.2.2:{port}" and endpoint(override) == (host, port, origin),
-            "The two network configs must agree on loopback backend host, port and emulator API origin.")
-    return port
 
 
 def request(port, method, path, expected, *, payload=None, token=None):
@@ -122,11 +116,11 @@ def exercise(command, env, port, fixture_file, run_id, report):
     report["read_only_verify"] = receipt
 
 
-def probe(app_repo):
+def probe(app_repo, platform):
     require(os.environ.get("TENNIS_API_ENV") == "development", "Set TENNIS_API_ENV=development explicitly.")
     require((app_repo / "backend/tests/postgres_test_support.py").is_file(), "Provide the product checkout via --app-repo.")
     dsn, database = local_database()
-    port = network_port(app_repo)
+    port, origin = resolve_network(app_repo, platform)
     parent = ROOT / "artifacts/backend"
     parent.mkdir(parents=True, exist_ok=True)
     artifacts = Path(tempfile.mkdtemp(prefix="message-probe-", dir=parent))
@@ -134,14 +128,16 @@ def probe(app_repo):
     log = artifacts / "fixture.log"
     env = dict(os.environ, TMPDIR=str(artifacts))
     command = [sys.executable, str(FIXTURE), "--app-repo", str(app_repo)]
-    report = {"kind": "backend_api", "api_passed": False, "cleanup_passed": False}
+    report = {"kind": "backend_api", "platform": platform, "api_origin": origin,
+              "api_passed": False, "cleanup_passed": False}
     try:
         report["commits"] = {
             label: subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True, timeout=5).strip()
             for label, repo in (("autotest_head", ROOT), ("product_head", app_repo))
         }
         with log.open("wb") as output:
-            process = subprocess.Popen([*command, "serve"], env=env, stdout=output, stderr=subprocess.STDOUT)
+            process = subprocess.Popen([*command, "serve", "--platform", platform], env=env,
+                                       stdout=output, stderr=subprocess.STDOUT)
             try:
                 fixture_file, run_id = await_fixture(process, log, artifacts, port)
                 report["run_id"] = run_id
@@ -163,11 +159,10 @@ def probe(app_repo):
                 prepared = re.search(r"^Preparing run_id=([0-9a-f]{12}) schema=(test_mobile_\1)$", stages, re.MULTILINE)
                 if prepared:
                     report["run_id"], report["schema"] = prepared.groups()
-                    check_namespace(dsn, database, report["schema"])
-                    report["schema_absent"] = True
-                    report["fixture_files_absent"] = not any(artifacts.glob(f"tennis-mobile-{report['run_id']}-*"))
+                    report.update(check_cleanup(dsn, database, report["run_id"], artifacts))
+                    # The fixture maps KeyboardInterrupt to 130 after Uvicorn propagates SIGTERM.
                     report["cleanup_passed"] = (
-                        report["fixture_files_absent"]
+                        report.get("stop_signal") == "SIGTERM" and report["fixture_exit"] in (0, 130)
                         and f"Teardown verified: run_id={report['run_id']} schema={report['schema']} absent" in stages
                     )
         require(report["api_passed"] and report["cleanup_passed"], "Probe or teardown did not pass; inspect result.json.")
@@ -179,14 +174,15 @@ def probe(app_repo):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app-repo", required=True, type=Path, help="Product checkout with the isolated network config")
+    parser.add_argument("--platform", choices=PLATFORMS, default="android")
     args = parser.parse_args()
     os.umask(0o077)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        probe(args.app_repo.expanduser().resolve())
+        probe(args.app_repo.expanduser().resolve(), args.platform)
     except KeyboardInterrupt:
         return 130
-    except FixtureError as error:
+    except (FixtureError, NetworkError) as error:
         print(f"Backend probe: {error}", file=sys.stderr)
         return 1
     except Exception as error:

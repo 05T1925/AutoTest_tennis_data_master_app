@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("message_runner", ROOT / "scripts/run-android-message.py")
+SPEC = importlib.util.spec_from_file_location("message_runner", ROOT / "scripts/mobile_message_runner.py")
 runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
 
@@ -36,13 +36,16 @@ class MessageRunnerTest(unittest.TestCase):
         self.network.write_text("{}")
         self.fixture = {
             "run_id": "012345abcdef", "schema": "test_mobile_012345abcdef",
+            "database": "tennis_mobile_e2e_test",
+            "platform": "android", "api_origin": "http://10.0.2.2:18080",
             "code": "000000", "conversation_id": "test-conversation",
             "accounts": {
                 "A": {"phone": "12025550100", "nickname": "Mobile A 012345abcdef", "user_id": "user-a"},
                 "B": {"phone": "12025550101", "nickname": "Mobile B 012345abcdef", "user_id": "user-b"},
             },
         }
-        self.fixture_path = self.root / "fixture.json"
+        self.fixture_path = self.root / "tennis-mobile-012345abcdef-test" / "fixture.json"
+        self.fixture_path.parent.mkdir()
         self.fixture_path.write_text(json.dumps(self.fixture))
         self.fixture_path.chmod(0o600)
         self.args = SimpleNamespace(app_repo=self.app, fixture=self.fixture_path,
@@ -64,6 +67,7 @@ class MessageRunnerTest(unittest.TestCase):
         network = {"backend": {"host": "127.0.0.1", "port": 18080},
                    "public": {"apiBaseUrl": "http://10.0.2.2:18080"}}
         (self.app / "config/network.json").write_text(json.dumps(network))
+        self.network.write_text(json.dumps(network))
         expo = {"android": {"package": "example.tennis"},
                 "extra": {"network": {"public": network["public"]}}}
         with patch.object(runner, "capture", return_value=json.dumps(expo)) as capture:
@@ -72,7 +76,7 @@ class MessageRunnerTest(unittest.TestCase):
                 response.status = 200
                 response.read.return_value = b'{"status":"ok","environment":"development","database":"ok"}'
                 env = {"TENNIS_APP_NETWORK_CONFIG": str(self.network)}
-                self.assertEqual(runner.resolve_app(env, self.app), "example.tennis")
+                self.assertEqual(runner.resolve_app(env, self.app, "android"), ("example.tennis", "http://10.0.2.2:18080"))
                 self.assertEqual(capture.call_args.kwargs["cwd"], self.app / "app")
                 connection.assert_called_once_with("127.0.0.1", 18080, timeout=5)
 
@@ -80,7 +84,7 @@ class MessageRunnerTest(unittest.TestCase):
         with patch.object(runner, "capture", return_value='{"android":{}}'):
             with patch.object(runner.http.client, "HTTPConnection") as connection:
                 with self.assertRaises(runner.RunError):
-                    runner.resolve_app({"TENNIS_APP_NETWORK_CONFIG": str(self.network)}, self.app)
+                    runner.resolve_app({"TENNIS_APP_NETWORK_CONFIG": str(self.network)}, self.app, "android")
                 connection.assert_not_called()
 
     def test_verifier_is_owned_by_autotest(self):
@@ -108,7 +112,7 @@ class MessageRunnerTest(unittest.TestCase):
         build = {"apk_sha256": {"base.apk": "a" * 64}}
         with (
             patch.object(runner, "ROOT", self.root / "autotest"),
-            patch.object(runner, "resolve_app", return_value="example.tennis"),
+            patch.object(runner, "resolve_app", return_value=("example.tennis", "http://10.0.2.2:18080")),
             patch.object(runner, "require_empty_fixture"),
             patch.object(runner, "capture", return_value="2.14.0"),
             patch.object(runner, "device_build", return_value=build),
@@ -164,7 +168,7 @@ class MessageRunnerTest(unittest.TestCase):
         (config_dir / "network.json").write_text(json.dumps(backend_config))
         with patch.dict("os.environ", {"TENNIS_APP_NETWORK_CONFIG": str(self.network)}):
             self.network.write_text(json.dumps(backend_config))
-            self.assertEqual(probe.network_port(app_repo), 18080)
+            self.assertEqual(probe.resolve_network(app_repo, "android"), (18080, "http://10.0.2.2:18080"))
             for invalid in [
                 {
                     "backend": {"host": "0.0.0.0", "port": 18080},
@@ -181,7 +185,7 @@ class MessageRunnerTest(unittest.TestCase):
             ]:
                 self.network.write_text(json.dumps(invalid))
                 with self.assertRaises(probe.FixtureError):
-                    probe.network_port(app_repo)
+                    probe.resolve_network(app_repo, "android")
 
     def test_stages_serial_and_artifacts_owned_by_autotest(self):
         self.simulate_run()

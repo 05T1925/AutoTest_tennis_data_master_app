@@ -23,6 +23,8 @@ API 探针证据在私有 artifacts/backend/message-probe-*/result.json；MCP、
 
 已查看产品 HEAD、GitHub main 和竞赛发布分支、GitHub Releases 与 Actions artifacts。竞赛分支的原生配置属于独立 Capacitor App，不能复用给 Expo App。Expo 配置无 android.package、iOS bundle identifier 或 EAS project ID；当前没有 EAS 项目关联或云构建。请从产品方取得正式 Expo Android applicationId 和构建来源，或取得可验证来源的 APK 后再构建/安装。
 
+平台适配后复测：Android 仍使用模拟器侧 http://10.0.2.2:18080，后端仍只绑定 127.0.0.1:18080。本轮新 API 探针 run 37d2af1758bd 通过且完成独立清理，iOS 使用各自的回环配置。上述早期七个 flow 校验是历史记录；本轮官方 CLI 检查 11 个 YAML，0 错误。Android 设备没有运行。
+
 ## 准备设备与 CLI
 
 官方 [Maestro 2.14.0 发布页](https://github.com/mobile-dev-inc/Maestro/releases/tag/cli-2.14.0)同时提供 zip 和校验文件。本轮使用的 maestro.zip SHA-256 为 8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500。macOS 示例，使用本机已安装的 JDK 17：

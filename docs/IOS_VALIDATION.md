@@ -7,7 +7,7 @@
 | Expo Go | Xcode 27.1，专用 iPhone 17 Simulator，iOS 27.0，Expo Go 54.0.7，Metro 从指定 checkout 加载 SDK 54。仅验证游客交互，本地 API 端口未启动，推荐数据可能显示加载失败。 |
 | 原生 Simulator build | 缺产品 ios.bundleIdentifier 及可核验的 Simulator .app。实际调用默认入口，在设备选择前得到配置错误。未执行独立构建冷启动。 |
 | AI 操作 | CLI 实际读取过页面树。当前 Agent 工具目录未暴露 Maestro MCP，交互式工具调用与 CLI 对照待执行。 |
-| 双账号 | 当前消息 adapter 和 probe 都固定 Android 的 10.0.2.2，登录 flow 还会 clearState。iOS 消息需单独适配，未执行。 |
+| 双账号 | iOS runner 和回环 fixture 已实现。API 与清理回读通过，独立产品 .app 和第二台专用 Simulator 未提供，双端 UI 未执行。 |
 
 ## 2026-12-22 本机执行
 
@@ -18,6 +18,19 @@
 - 每轮保留 login、return、messages、profile 四张 PNG，实际位置为 debug 下的用例目录内 takeScreenshot/。截图中的登录页显示本轮回环 API 地址。未启动服务端，推荐流出现过 Network request failed，验收限定在游客导航和登录拦截。
 - 早期调试三次失败，先后遇到定位弹窗、预设拒绝后弹窗仍在、开发菜单拦截点击。最终入口按树识别定位弹窗，在宿主引导阶段显式点选默认推荐，再执行关注切换。已关闭 Metro 和模拟器，保留专用设备及已安装客户端供后续使用。
 - AutoTest 21 项单测和 10 个 YAML 语法检查通过。产品 TypeScript、网络配置 8 项、App Node 76 项通过。消息静态脚本 21/22，原有 message_send_resilience_static.py 的 async-storage 断言仍失败。
+
+## 扩展游客场景与平台回归
+
+从 AutoTest 73d22f4 和产品 b6b157f 开始。本轮用旧流程复跑，JUnit 49.362 秒，0 failures；扩展后用同一 iPhone 17、iOS 27.0、Expo Go 54.0.7 和 Maestro 2.14.0 连续两轮通过，JUnit 分别为 41.692 秒、44.674 秒。新增断言覆盖打开创建菜单、进入日记类型选择、返回选项、关闭并回到推荐、从消息页进入发布拦截、点「先看看」后关闭，再返回「我的」。没有实际创建动态或日记。
+
+初次扩展失败时，Expo Go 的引导遮罩截获点击；清理引导后，失败页面树显示 iOS 把按钮暴露为「发布动态，发布到社区」，精确匹配「发布动态」会找不到。改用观察到的语义，也按同样方式处理日记类型。失败截图和页面树与通过结果一起保留。页面树终态采集使用 Maestro CLI hierarchy，工具目录中没有 Maestro MCP，Agent 设备调用数为 0，未执行独立的 AI 控制或 AI 后 CLI 对照。
+
+| 证据 | 本机私有产物 |
+| --- | --- |
+| 通过及截图 | artifacts/maestro/ios-guest-expo-go.qfendj/、artifacts/maestro/ios-guest-expo-go.tEmVIP/ 的 junit.xml、target.txt 与 debug 下的 takeScreenshot |
+| 失败选择器诊断 | artifacts/maestro/ios-guest-expo-go.jnHTEY/ 的 junit.xml、失败截图和 screen-hierarchy |
+| CLI 终态页面树 | artifacts/ios-run/guest-final-tree.json，含「登录后使用我的页」 |
+| iOS / Android API | iOS run e936dd73d80a 与 Android run 37d2af1758bd；分别验证 401、A 发一次 201、B 读取 200、只读唯一性和 SIGTERM 后的两项独立清理 |
 
 ## 本机复跑 Expo Go
 
@@ -84,3 +97,27 @@ bash scripts/run-ios-smoke.sh "$APP_REPO"
 ~~~
 
 记录实际构建标识、版本、UDID、runtime、截图与 JUnit。脚本校验当前配置和安装身份，构建来源及其内置网络配置仍需通过构建记录确认。原生结果放在独立的 ios-guest-native.* 目录。
+
+## iOS 双账号消息（已实现，设备待验收）
+
+使用两个专用、已启动的 iOS Simulator（同 runtime、独立数据容器）。取得产品方确认的 bundle ID 和嵌入 JS 的 Simulator .app。构建时使用下述临时本地配置并保留构建记录，核对实际内置 API origin；运行器比较已安装 app 的 bundle、版本与文件摘要，并校验 Expo 与两份网络文件，但不能从摘要推断二进制的运行时 API 选择。登录链路不使用 Expo Go。产品会在可用时用 SecureStore，不能假定重装会删除 Keychain 登录状态。以新建专用设备或产品内显式退出准备 A/B，登录 flow 要求看到游客入口，已有会话应失败；不要在日常设备执行清状态。
+
+从前一节生成临时 iOS 网络配置，使用隔离产品 checkout，并按 [README](../README.md) 准备专用 PostgreSQL 空库和私有 DSN。后端本身读 config/network.json，使其与 App 配置的 bind、端口和 public API origin 一致。先单独探针，再单独起新 UI fixture（不提前启动 serve 供探针使用）。各终端配置同一 APP_REPO、TENNIS_APP_NETWORK_CONFIG、私有 DSN 与工具版本。
+
+~~~bash
+TENNIS_API_ENV=development python adapters/tennis_backend/probe_message_api.py \
+  --app-repo "$APP_REPO" --platform ios
+
+# 新一轮，前台保留；从输出取 FIXTURE_FILE 和 RUN_ID。
+TENNIS_API_ENV=development python adapters/tennis_backend/mobile_message_fixture.py \
+  --app-repo "$APP_REPO" serve --platform ios
+~~~
+
+~~~bash
+xcrun simctl install "$IOS_UDID_A" "$IOS_BUILD_APP"
+xcrun simctl install "$IOS_UDID_B" "$IOS_BUILD_APP"
+python scripts/run-ios-message.py --app-repo "$APP_REPO" "$FIXTURE_FILE" \
+  --a "$IOS_UDID_A" --b "$IOS_UDID_B" --build-app "$IOS_BUILD_APP"
+~~~
+
+运行器复用 B 就绪、A 发送一次、B 接收和独立只读 verifier。在本 checkout 内锁定 A/B，外部 MCP、CLI 或人工操作仍须停止。失败保留本轮收据、Maestro 日志和已有截图；用新 fixture 才能开始下一次。终止 fixture 后按照 README 执行 check-cleanup，将两项回读另存。只有前台通过、清理确认且使用相同 build 时，才以新 fixture 附加 --background --foreground-evidence "$RUN_ARTIFACTS"；运行器会复查前台清理。后台目前只验功能恢复，不推断进程保留、传输方式或系统推送。

@@ -28,3 +28,4 @@ tags:
 # Expo Go can expose the app tree behind its first-use sheet. Select the default tab first.
 - tapOn: '^推荐$'
 - runFlow: ios-guest-navigation.yaml
+- runFlow: ios-guest-create-cancel.yaml

@@ -1,0 +1,58 @@
+appId: ${MAESTRO_IOS_APP_ID}
+name: iOS guest create menu cancel and login gates
+tags:
+  - ios
+  - guest
+---
+- runFlow:
+    when:
+      visible: '^Continue$'
+    commands:
+      - tapOn: '^Continue$'
+- tapOn: '^首页, tab, 1 of 5$'
+- extendedWaitUntil:
+    visible: '^推荐$'
+    timeout: 30000
+- tapOn: '^打开创建菜单$'
+- extendedWaitUntil:
+    visible: '^创建$'
+    timeout: 8000
+- assertVisible: '^发布动态，发布到社区$'
+- assertVisible: '^创建网球日记$'
+- takeScreenshot: create-menu-open
+- tapOn: '^创建网球日记$'
+- extendedWaitUntil:
+    visible: '^先选择这次记录的类型$'
+    timeout: 8000
+- assertVisible: '^记录练习，.+$'
+- assertVisible: '^记录比赛，.+$'
+- assertVisible: '^记录课程，.+$'
+- takeScreenshot: create-journal-options
+- tapOn: '^返回创建选项$'
+- assertVisible: '^发布动态，发布到社区$'
+- tapOn: '^关闭创建菜单$'
+- extendedWaitUntil:
+    visible: '^推荐$'
+    timeout: 8000
+- assertNotVisible: '^发布动态，发布到社区$'
+- takeScreenshot: create-menu-cancelled
+- tapOn:
+    id: '^player-messages-tab$'
+- extendedWaitUntil:
+    visible: '^登录后可以查看通知、私信和好友消息请求。$'
+    timeout: 8000
+- tapOn: '^打开创建菜单$'
+- tapOn: '^发布动态，发布到社区$'
+- extendedWaitUntil:
+    visible: '^需要登录$'
+    timeout: 8000
+- assertVisible: '^发布动态需要登录后继续$'
+- takeScreenshot: create-publish-login-gate
+- tapOn: '^先看看$'
+- assertVisible: '^发布动态，发布到社区$'
+- tapOn: '^关闭创建菜单$'
+- tapOn: '^我的(, .*)?$'
+- extendedWaitUntil:
+    visible: '^登录后使用我的页$'
+    timeout: 8000
+- takeScreenshot: create-cancel-return-profile

@@ -4,7 +4,7 @@
 
 目标是让 AI 根据自然语言任务读取真实 App 页面、操作控件、检查页面状态，并用独立业务查询核验重要操作。消息案例为 A 登录发消息，B 在另一设备收到相同正文，服务端只有一条正确归属的记录。
 
-当前仓库已具备 Android 七个 Maestro flow、iOS 原生和 Expo Go 游客入口及共享步骤、游客与双设备运行器、开发 fixture、只读 verifier 和跨仓 API 探针。Maestro CLI 语法检查、本地 PostgreSQL/API probe 和清理回读已通过。当前 21 项运行器/API/iOS 编排防护单测使用合成输入或 mock，不连接设备。[Android 验收记录](ANDROID_VALIDATION.md)和[iOS 验收记录](IOS_VALIDATION.md)区分这些结果与设备端到端。
+当前仓库已具备 Android 七个 Maestro flow、iOS 原生和 Expo Go 游客入口及共享步骤、游客与双设备运行器、开发 fixture、只读 verifier 和跨仓 API 探针。Maestro CLI 语法检查、本地 PostgreSQL/API probe 和清理回读已通过。当前 31 项运行器/API/iOS 编排防护单测使用合成输入或 mock，不连接设备。[Android 验收记录](ANDROID_VALIDATION.md)和[iOS 验收记录](IOS_VALIDATION.md)区分这些结果与设备端到端。
 
 ## AI 如何操作 App
 
@@ -56,3 +56,5 @@ AutoTest 维护测试行为与适配代码，产品 checkout 提供 App build、
 - 连续完成前台双账号消息，再执行独立后台恢复。成功率统计只计真实设备执行。
 
 本轮核对 Maestro 2.14.0 MCP、公司 GitLab Mobile Mirror、Android/iOS 主站测试目录和公开的 Appium MCP、Detox、React Native testing、Midscene 资料。用户级 Codex 已注册 Maestro MCP，但当前 Agent 工具目录没有 Maestro。此前非交互 `codex exec` 的 list_devices 调用以 `interactive approval is unavailable in exec mode` 取消。Android SDK 36 工具和镜像已校验安装，license 尚未由用户接受，因此没有 AVD。Expo `applicationId`/APK 仍缺。KStack 和主站内部自动化接入文档均重定向公司 SSO，本轮没有读到正文。
+
+游客创建场景的失败树能给出稳定语义（例如发布按钮使用完整 accessibilityLabel），因此这一轮不引入 Midscene。当前交互会话重新检查工具目录，仍无 list_devices、inspect_screen、take_screenshot 和 run。保存的页面树和截图均来自固定 CLI 回归，调用记录应标为 Agent 设备操作未执行。后续在能列出四个工具的会话上，从游客关注任务开始，并与 CLI 串行使用专用模拟器。

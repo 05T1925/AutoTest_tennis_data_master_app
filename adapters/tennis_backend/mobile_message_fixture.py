@@ -21,6 +21,7 @@ import uvicorn
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
+from local_network import HOST, PLATFORMS, NetworkError, matching_network
 
 
 class FixtureError(Exception):
@@ -99,11 +100,12 @@ async def seed_accounts(app, run_id: str, code: str) -> tuple[dict, str]:
     return accounts, conversation
 
 
-def serve(dsn: str, database: str) -> None:
+def serve(dsn: str, database: str, app_repo: Path, platform: str) -> None:
     from backend.tests.postgres_test_support import open_isolated_database
 
     if os.environ.get("TENNIS_API_ENV") != "development":
         raise FixtureError("Set TENNIS_API_ENV=development explicitly for this fixture.")
+    port, origin = matching_network(app_repo, os.environ.get("TENNIS_APP_NETWORK_CONFIG", ""), platform)
     run_id = secrets.token_hex(6)
     schema = f"test_mobile_{run_id}"
     with tempfile.TemporaryDirectory(prefix=f"tennis-mobile-{run_id}-") as tmp, socket.socket() as listener:
@@ -126,13 +128,13 @@ def serve(dsn: str, database: str) -> None:
         )
         from backend.app.core.config import settings
 
-        if not settings.is_development or settings.backend_host != "127.0.0.1" or settings.public_api_base_url != (
-            f"http://10.0.2.2:{settings.backend_port}"
+        if not settings.is_development or (settings.backend_host, settings.backend_port, settings.public_api_base_url) != (
+            HOST, port, origin
         ):
             raise FixtureError("Use the development loopback network config in the AutoTest README.md.")
         if not re.fullmatch(r"[0-9]{6}", settings.dev_sms_code):
-            raise FixtureError("The development code must match the Android six-digit input.")
-        listener.bind(("127.0.0.1", settings.backend_port))
+            raise FixtureError("The development code must match the six-digit input.")
+        listener.bind((HOST, port))
         check_namespace(dsn, database, schema, preflight=True)
 
         # Exception traces and access logs can contain request payloads or connection details.
@@ -157,6 +159,7 @@ def serve(dsn: str, database: str) -> None:
                     json.dump({
                         "run_id": run_id, "schema": schema, "database": database,
                         "accounts": accounts, "code": settings.dev_sms_code, "conversation_id": conversation,
+                        "platform": platform, "api_origin": origin,
                     }, output)
                 print(f"Seeded run_id={run_id}; fixture={fixture_path}; port={settings.backend_port}", flush=True)
                 # Schema is already initialized. Keep unrelated video/location startup jobs off.
@@ -203,12 +206,29 @@ def verify(dsn: str, database: str, fixture_path: Path) -> None:
                       "message_id": message_id, "client_message_id": client_id}))
 
 
+def check_cleanup(dsn: str, database: str, run_id: str, tmp_root: Path) -> dict:
+    if not re.fullmatch(r"[0-9a-f]{12}", run_id):
+        raise FixtureError("Expected the fixture run ID printed by serve.")
+    if not tmp_root.is_absolute() or not tmp_root.is_dir():
+        raise FixtureError("Provide the original absolute TMPDIR used by the fixture.")
+    schema = f"test_mobile_{run_id}"
+    check_namespace(dsn, database, schema)
+    # scandir propagates an unreadable directory instead of treating it as empty.
+    with os.scandir(tmp_root) as files:
+        if any(entry.name.startswith(f"tennis-mobile-{run_id}-") for entry in files):
+            raise FixtureError("A temporary directory for this fixture still exists under TMPDIR.")
+    return {"run_id": run_id, "schema": schema, "schema_absent": True, "fixture_files_absent": True}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app-repo", required=True, type=Path, help="Product checkout supplying backend/ and shared/")
     subcommands = parser.add_subparsers(dest="action", required=True)
-    subcommands.add_parser("serve")
+    subcommands.add_parser("serve").add_argument("--platform", choices=PLATFORMS, default="android")
     subcommands.add_parser("verify").add_argument("fixture", type=Path)
+    cleanup = subcommands.add_parser("check-cleanup", help="Read back schema and directory absence")
+    cleanup.add_argument("run_id")
+    cleanup.add_argument("--tmp-root", type=Path, required=True, help="Original absolute TMPDIR used by serve")
     args = parser.parse_args()
     try:
         app_repo = args.app_repo.expanduser().resolve()
@@ -217,12 +237,14 @@ def main() -> int:
         sys.path.insert(0, str(app_repo))
         dsn, database = local_database()
         if args.action == "serve":
-            serve(dsn, database)
-        else:
+            serve(dsn, database, app_repo, args.platform)
+        elif args.action == "verify":
             verify(dsn, database, args.fixture)
+        else:
+            print(json.dumps(check_cleanup(dsn, database, args.run_id, args.tmp_root)))
     except KeyboardInterrupt:
         return 130
-    except FixtureError as error:
+    except (FixtureError, NetworkError) as error:
         print(f"Mobile fixture: {error}", file=sys.stderr)
         return 1
     except Exception as error:

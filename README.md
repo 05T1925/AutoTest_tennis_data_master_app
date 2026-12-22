@@ -6,7 +6,7 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| maestro/ | Android 游客与双账号消息、iOS 原生与 Expo Go 游客入口及共享步骤 |
+| maestro/ | Android 与 iOS 游客入口、共享双账号消息阶段 |
 | scripts/ | 游客 smoke 和双设备消息运行器 |
 | adapters/tennis_backend/ | 开发模式夹具、只读核验与跨仓 API 探针，导入产品 API 和 PostgreSQL helper |
 | tests/ | 使用合成输入与 subprocess 替身的运行器回归检查 |
@@ -19,7 +19,7 @@
 
 本轮迁入的测试资产来自产品分支 codex/app-android-message-flows 的 b6b157f，迁入后以 AutoTest 为维护来源。产品旧副本暂留作迁移基线。当前支持的产品版本包含两处定位约定，分别是验证码输入 login-verification-code 和消息 tab 的 player-messages-tab。
 
-iOS Simulator 已在 Expo Go SDK 54 上跑通「关注 → 去登录 → 关闭返回 → 消息 → 我的」游客权限检查。独立 iOS 构建、交互式 Agent MCP、Android UI 和双账号收发待实测。既有 API 探针结果见 [Android 验收](docs/ANDROID_VALIDATION.md)。
+iOS Simulator 已在 Expo Go SDK 54 上跑通游客导航、创建菜单和发布登录拦截。Android 与 iOS 的消息 API 探针均通过。独立 iOS 构建、交互式 Agent MCP、Android UI 和双账号收发待实测。见 [iOS 验收与双账号准备](docs/IOS_VALIDATION.md)。
 
 ## 准备环境
 
@@ -105,13 +105,13 @@ bash scripts/run-android-smoke.sh "$APP_REPO"
 在拉起设备前，可以独立验证两仓库接入。先按上文准备两份网络配置和专用空库，勿提前启动 serve：
 
 ~~~bash
-TENNIS_API_ENV=development python adapters/tennis_backend/probe_message_api.py --app-repo "$APP_REPO"
+TENNIS_API_ENV=development python adapters/tennis_backend/probe_message_api.py --app-repo "$APP_REPO" --platform android
 ~~~
 
 探针从本仓库启动一个新 fixture，检查空会话、匿名 401、A 发一次和 B 认证读取，再执行只读 verifier。结束时向自己启动的 fixture 发 SIGTERM，并另开只读连接查询 schema 是否已删除。私有 artifacts/backend/ 下的 result.json 分别记录 api_passed 和 cleanup_passed。探针凭据及媒体临时目录随 fixture 删除。探针只验证 API；设备测试要启动新的 fixture。
 
 ~~~bash
-TENNIS_API_ENV=development python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" serve
+TENNIS_API_ENV=development python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" serve --platform android
 ~~~
 
 夹具创建本轮 test_mobile_* schema、合成 A/B、消息关系和空会话，仅绑定 127.0.0.1。确认 health 为 development/database=ok，把输出的 fixture.json 路径设为 FIXTURE_FILE。文件包含合成账号与验证码，请勿打印内容。
@@ -137,7 +137,14 @@ python scripts/run-android-message.py --app-repo "$APP_REPO" "$FIXTURE_FILE" \
   --foreground-evidence "$FOREGROUND_EVIDENCE"
 ~~~
 
-result.json 表示 UI 与数据库检查结果，fixture 清理由 serve 进程另行完成。用 Ctrl+C 或 SIGTERM 结束服务，确认输出 Teardown verified，临时凭据和媒体目录随之删除。强制退出时只清理本轮登记的 schema 与目录，并独立查询确认。
+result.json 表示 UI 与数据库检查结果。用 Ctrl+C 或 SIGTERM 结束本轮服务，等待退出后独立核对 schema 和临时目录。请保留 fixture 创建时的 TMPDIR 父目录；没有设置 TMPDIR 时，以 serve 输出的 fixture 路径向上两层为准。
+
+~~~bash
+python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" \
+  check-cleanup "$RUN_ID" --tmp-root "$FIXTURE_TMP_ROOT" > "$RUN_ARTIFACTS/cleanup.json"
+~~~
+
+Android 的默认平台保持兼容；iOS 必须显式选择 ios。两端都要求专用数据库、后端 bind 127.0.0.1、同平台的产品及 App 配置。Android 模拟器的 API origin 使用 10.0.2.2，iOS 模拟器使用 127.0.0.1。强制退出时仅处理本轮登记的 schema 与目录。
 
 原始日志、截图和页面树可能包含合成账号信息，默认只在私有本机目录留存，公开分享前脱敏。客户端消息键前缀是辅助约定检查，需同时审阅 UI 与数据库证据。
 
@@ -145,7 +152,7 @@ result.json 表示 UI 与数据库检查结果，fixture 清理由 serve 进程�
 
 ~~~bash
 python -m unittest discover -s tests -v
-python -m py_compile scripts/run-android-message.py adapters/tennis_backend/*.py
+python -m py_compile scripts/*.py adapters/tennis_backend/*.py
 bash -n scripts/run-android-smoke.sh
 bash -n scripts/run-ios-smoke.sh
 node --check scripts/ios-target.cjs
