@@ -65,6 +65,12 @@
 
 测试仓库只维护自身的脚本和流程。官方 Expo Go 客户端仅用于本机模拟器。
 
+## Element X 与 Bluesky Maestro 对照
+
+本轮读取 Element X Android develop 的已公开 Maestro 文本消息与 room-list 同步示例，以及 Bluesky main 的 setupApp.yml 和登录 flow。Element X 先等待目标会话同步，再用本次 runId 生成唯一正文并在发送后有界等待；这支持了本项目保持单一 run_id、B 端文本等待和独立 DB verifier 分层的选择，不直接照搬其认证或 room selector。Bluesky 启动 flow 按平台声明权限，并对动画落稳设置明确等待；本项目仍把 Expo Go 首次系统提示限制在已观察到的文案和白名单内。登录 flow 显示输入焦点和键盘可遮住后续节点，进一步说明游客 PoC 应检查页面状态再操作，不能只依赖旧 observation。
+
+这两仓都使用各自固定 Maestro YAML。当前有一个具体启发，但没有引入第二执行器：消息 runner 新增 JUnit 计数/flow 身份校验及每阶段收据；AI 与 CLI 设备 gate 仍分开。公司 Mobile Mirror / merchant-ai 的参考 checkout 版本和既有证据记录见本节之前的本地仓范围说明。
+
 ## Mobile Mirror 的可借鉴设计
 
 Mobile Mirror 把固定 YAML 回归、Agent 入口、设备控制和业务真值放在清晰边界内。Agent 只可启动明确登记且通过项目、设备、App 和材料白名单的流程，运行结果由既有工作台判定；MCP/Agent 不能直接提交任意 YAML 或代码。对网球 App 当前阶段，安全而有用的简化形式是 Agent 先在游客场景探索，再把候选操作整理为 AutoTest flow，经评审后由固定 runner 重放。消息等业务写操作先继续通过显式 AutoTest runner 与测试 fixture 执行，暂不把它们开放为任意 Agent 写操作。

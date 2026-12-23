@@ -132,3 +132,18 @@ python scripts/run-ios-message.py --app-repo "$APP_REPO" "$FIXTURE_FILE" \
 另外完成固定小型媒体：fixtures/media/synthetic-tennis-court.png（320×240）和 synthetic-tennis-rally.mp4（320×240 H.264、12fps、2秒、无音轨、不到 8 KB）。本项目 Swift/CoreGraphics/AVFoundation 生成，无外部素材；SHA-256 见 fixtures/media/manifest.sha256，AVFoundation reader 实际解码 24 帧通过。没有把它们接到产品视频 E2E，因构建和账号/UI gate 仍缺失。
 
 本轮 AutoTest 50 项单测通过；跨仓 iOS / Android fixture API probe 与 cleanup 也真实通过，详情和生命周期日志在 artifacts/backend/message-probe-ju5ys5kq/、message-probe-hc1k2efb/ 和 artifacts/backend/fixture-lifecycle/<run_id>/fixture.log。双账号设备 gate 未运行。
+
+
+## 2026-12-23 失败分阶段 runner 与游客流程扩展
+
+本轮从 AutoTest **759fff93b04a4db876fa6cb9bd2bad84d12688ec**、产品 **b6b157f315fba9dbb9f25f39eff4bc38b9d913cd** 继续。两个仓库当时工作区干净，AutoTest main 与 GitHub origin/main 都在 759fff9。产品配置仍未给出可信的原生 bundle/package ID 或独立 .app/APK，产品工作区保持不变。
+
+消息 runner 与离线选择器回归合计 72 项替身测试。JUnit 必须与本阶段 flow 对应、只有一个 SUCCESS case，suite 和 aggregate 计数一致且没有 skipped/failure/error。每阶段先原子写 running 收据，结束写通过或失败代码；Maestro 日志、debug 路径和截图路径留在该阶段结果。A 的发送阶段派发前写 send_outcome=unknown；发送或 B 收取/后台恢复失败后只调用一次受限只读 verifier，将零条、唯一、重复、归属不符和不可用结果与首个 UI 失败同时保存在 manifest。相同 run_id 不会再发送。Android 与 iOS 后台入口均先校验前台 run 身份并重新查询原 schema 和临时目录清理。
+
+真实 CLI 回归使用 Tennis-AutoTest-Guest / iOS 27.0 / Expo Go 54.0.7 / Maestro 2.14.0，加载产品 HEAD b6b157f 的本地 Metro。首轮 XCTest driver 在 Maestro 默认窗口内未就绪，作为失败保留在 artifacts/maestro/ios-guest-expo-go.pTjjTI/。Maestro 2.14.0 对应的有界 MAESTRO_DRIVER_STARTUP_TIMEOUT=240000 后，完整游客 flow 通过；JUnit 为 1 case、0 failures，84.932 秒。首轮 XCTest driver 超时是启动较慢，增至四分钟的有界启动等待后启动成功；Maestro flow 的单阶段 timeout 保持不变。唯一 run 为 artifacts/maestro/ios-guest-expo-go.ozfSYf/junit.xml，私有截图分别包含三类日记登录拦截和返回后的菜单，最终 live hierarchy 来源是 Maestro CLI。私有截图及完整页面树不上传 Git。
+
+新增的练习、比赛、课程三条游客入口各自验证对应登录理由；点击「先看看」后要求登录遮罩消失且日记类型列表恢复，最后仍可返回创建菜单。Agent 结果为未执行：当前交互 Agent 工具目录没有 list_devices、inspect_screen、take_screenshot、run。没有调用替代控制器或将 CLI 结果记成 AI PoC。
+
+artifacts/validation/final-recheck.bcEmBh/unittest.log 与 maestro-syntax.log 保存最终静态检查结果；artifacts/validation/message-and-guest.8uyP4J/offline-selection.json 和 agent-gate.json 保存离线页面树定位与 MCP 门禁。历史失败层级的精确选择器 ^发布动态$ 命中 0 次；前缀 ^发布动态 命中多个说明和按钮候选而停止；观察到的完整 label ^发布动态，发布到社区$ 是唯一可供新一轮观察确认的候选。本分析没有触碰设备，也不是模型调用。
+
+按前文准备 APP_REPO、TENNIS_APP_NETWORK_CONFIG、IOS_DEVICE_ID 和 Metro 后，可设置 JDK 17、MAESTRO_BIN=~/.local/share/maestro/cli-2.14.0/bin/maestro、MAESTRO_DRIVER_STARTUP_TIMEOUT=240000，再执行 bash scripts/run-ios-smoke.sh "$APP_REPO" --expo-go 8003。本机 Xcode 现能列出专用 iOS 27.0 Simulator，Maestro CLI 也可运行。Google APIs Android 镜像许可文件缺失，未启动 Android 设备。产品没有可信原生 ID 和构建，故 iOS 真实基线仅用 Expo Go 测游客，不满足双账号消息的独立产品构建门禁。前台/后台 DB verifier 与清理没有本轮真实设备运行；runner 的两平台转场是 mock regression。

@@ -28,6 +28,43 @@ tags:
 - assertVisible: '^记录比赛，.+$'
 - assertVisible: '^记录课程，.+$'
 - takeScreenshot: create-journal-options
+- tapOn: '^记录练习，.+$'
+- extendedWaitUntil:
+    visible: '^需要登录$'
+    timeout: 8000
+- assertVisible: '^记录练习需要登录后继续$'
+- takeScreenshot: journal-practice-login-gate
+- tapOn: '^先看看$'
+- extendedWaitUntil:
+    notVisible: '^需要登录$'
+    timeout: 8000
+- assertVisible: '^先选择这次记录的类型$'
+- assertVisible: '^记录练习，.+$'
+- tapOn: '^记录比赛，.+$'
+- extendedWaitUntil:
+    visible: '^需要登录$'
+    timeout: 8000
+- assertVisible: '^记录比赛需要登录后继续$'
+- takeScreenshot: journal-match-login-gate
+- tapOn: '^先看看$'
+- extendedWaitUntil:
+    notVisible: '^需要登录$'
+    timeout: 8000
+- assertVisible: '^先选择这次记录的类型$'
+- assertVisible: '^记录比赛，.+$'
+- tapOn: '^记录课程，.+$'
+- extendedWaitUntil:
+    visible: '^需要登录$'
+    timeout: 8000
+- assertVisible: '^记录课程需要登录后继续$'
+- takeScreenshot: journal-lesson-login-gate
+- tapOn: '^先看看$'
+- extendedWaitUntil:
+    notVisible: '^需要登录$'
+    timeout: 8000
+- assertVisible: '^先选择这次记录的类型$'
+- assertVisible: '^记录课程，.+$'
+- takeScreenshot: create-journal-options-restored
 - tapOn: '^返回创建选项$'
 - assertVisible: '^发布动态，发布到社区$'
 - tapOn: '^关闭创建菜单$'
