@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import xml.etree.ElementTree as ET
 from typing import Any
 from uuid import UUID
 
@@ -103,6 +104,122 @@ def add_evidence(manifest: dict[str, Any], category: str, relative_path: str) ->
         evidence.append(relative_path)
 
 
+def _private_json(path: Path, label: str) -> dict[str, Any]:
+    require(not path.is_symlink(), f"The {label} cannot be a symlink.")
+    try:
+        info = path.stat()
+    except OSError:
+        raise ManifestError(f"Missing {label}.") from None
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+            and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size <= 1024 * 1024,
+            f"The {label} must be a private current-user regular file (0600).")
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        raise ManifestError(f"The {label} is missing or corrupt.") from None
+    require(isinstance(value, dict), f"The {label} must contain a JSON object.")
+    return value
+
+
+def _evidence_path(root: Path, relative: Any, label: str) -> Path:
+    require(isinstance(relative, str) and relative and not Path(relative).is_absolute()
+            and ".." not in Path(relative).parts, f"Invalid {label} evidence path.")
+    target = (root / relative).resolve()
+    require(target.is_relative_to(root.resolve()), f"{label} evidence escapes the run directory.")
+    return target
+
+
+def _validate_stage_junit(path: Path, stage: str, record: dict[str, Any]) -> None:
+    require(record.get("status") == "passed" and record.get("exit_code") == 0,
+            f"Stage {stage} did not finish successfully.")
+    stage_receipt = _private_json(path.parent / "stage-result.json", f"{stage} stage receipt")
+    require(stage_receipt.get("stage") == stage and stage_receipt.get("status") == "passed"
+            and stage_receipt.get("exit_code") == 0,
+            f"Stage {stage} receipt does not match the manifest.")
+    try:
+        info = path.stat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size <= 1024 * 1024,
+                f"Stage {stage} JUnit must be private and bounded.")
+        root = ET.fromstring(path.read_bytes())
+    except (OSError, ET.ParseError):
+        raise ManifestError(f"Stage {stage} JUnit is missing or corrupt.") from None
+    suites = [root] if root.tag == "testsuite" else list(root.findall("testsuite")) if root.tag == "testsuites" else []
+    cases = [case for suite in suites for case in suite.findall("testcase")]
+    require(len(suites) > 0 and len(cases) == 1, f"Stage {stage} JUnit must contain one testcase.")
+    for suite in suites:
+        try:
+            declared = int(suite.get("tests", "-1"))
+            failures = int(suite.get("failures", "0"))
+            errors = int(suite.get("errors", "0"))
+            skipped = int(suite.get("skipped", "0"))
+        except ValueError:
+            raise ManifestError(f"Stage {stage} JUnit has invalid counts.") from None
+        require(declared == len(suite.findall("testcase")) and declared == 1
+                and failures == errors == skipped == 0,
+                f"Stage {stage} JUnit is not a successful single case.")
+    case = cases[0]
+    actual_file = case.get("file", "").replace("\\", "/")
+    require(actual_file == f"maestro/message/{stage}.yaml"
+            or actual_file.endswith(f"/maestro/message/{stage}.yaml"),
+            f"Stage {stage} JUnit flow identity does not match.")
+    require(case.get("status", "").upper() == "SUCCESS"
+            and case.find("failure") is None and case.find("error") is None
+            and case.find("skipped") is None,
+            f"Stage {stage} JUnit testcase is not successful.")
+
+
+def _validate_run_evidence(root: Path, manifest: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    fixture = manifest.get("fixture")
+    require(isinstance(fixture, dict), "Manifest fixture identity is missing.")
+    run_id, schema = fixture.get("run_id"), fixture.get("schema")
+    require(re.fullmatch(r"[0-9a-f]{12}", str(run_id or ""))
+            and schema == f"test_mobile_{run_id}", "Manifest fixture identity is invalid.")
+    expected = ([("b-ready", "B"), ("a-send", "A"), ("b-receive", "B")]
+                if manifest.get("task") == "two-account-message-foreground" else
+                [("b-ready", "B"), ("b-background", "B"), ("a-send", "A"), ("b-restore", "B")]
+                if manifest.get("task") == "two-account-message-background" else None)
+    require(expected is not None, "Manifest task has no supported message stage contract.")
+    stages = manifest.get("stage_results")
+    require(isinstance(stages, list) and [(x.get("stage"), x.get("device_alias")) for x in stages] == expected,
+            "Manifest stage order or device identity is incomplete.")
+    evidence = manifest.get("evidence")
+    require(isinstance(evidence, dict) and isinstance(evidence.get("junit"), list),
+            "Manifest JUnit evidence list is missing.")
+    root = root.resolve()
+    expected_junit = [f"{stage}/junit.xml" for stage, _role in expected]
+    require(evidence["junit"] == expected_junit,
+            "Manifest JUnit evidence must match the exact stage order.")
+    for stage, _role in expected:
+        record = next((item for item in stages if item.get("stage") == stage), None)
+        require(isinstance(record, dict), f"Missing {stage} stage receipt.")
+        expected_role = next(role for name, role in expected if name == stage)
+        require(record.get("device_alias") == expected_role, f"Stage {stage} ran on the wrong device role.")
+        relative = record.get("junit")
+        path = _evidence_path(root, relative, f"{stage} JUnit")
+        require(relative in evidence["junit"], f"Manifest does not reference {stage} JUnit.")
+        _validate_stage_junit(path, stage, record)
+    verify_path = _evidence_path(root, evidence.get("verify"), "verify")
+    verify = _private_json(verify_path, "verify.log")
+    require(verify.get("run_id") == run_id and verify.get("schema") == schema
+            and type(verify.get("count")) is int and verify.get("count") == 1
+            and isinstance(verify.get("message_id"), str) and verify["message_id"]
+            and isinstance(verify.get("client_message_id"), str) and verify["client_message_id"],
+            "verify.log does not match this run's unique message.")
+    result = _private_json(root / "result.json", "result.json")
+    expected_gate = "foreground" if manifest["task"].endswith("foreground") else "background"
+    require(result.get("run_id") == run_id and result.get("gate") == expected_gate
+            and result.get("verified") is True and result.get("message_id") == verify["message_id"]
+            and result.get("client_message_id") == verify["client_message_id"]
+            and result.get("schema") == schema
+            and result.get("platform") == manifest.get("platform")
+            and result.get("app_id") == manifest.get("app_id")
+            and result.get("build_id") == manifest.get("build_id")
+            and result.get("database") == fixture.get("database"),
+            "result.json does not match manifest and verify.log.")
+    return verify, result
+
+
 def finalize_manifest(path: Path, cleanup_path: Path) -> dict[str, Any]:
     path = path.expanduser()
     cleanup_path = cleanup_path.expanduser()
@@ -115,28 +232,36 @@ def finalize_manifest(path: Path, cleanup_path: Path) -> dict[str, Any]:
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
                 and stat.S_IMODE(info.st_mode) == 0o600,
                 f"The {label} must be a private current-user regular file (0600).")
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    receipt = json.loads(cleanup_path.read_text(encoding="utf-8"))
+    manifest = _private_json(path, "run manifest")
     require(manifest.get("manifest_version") == RUN_MANIFEST_VERSION,
             "Unsupported run manifest version.")
-    require(manifest.get("status") == "verified"
-            and manifest.get("evidence", {}).get("verify")
-            and manifest.get("evidence", {}).get("junit"),
-            "Only a UI and business verified run with JUnit evidence can be finalized.")
-    fixture = manifest.get("fixture", {})
-    require(receipt.get("run_id") == fixture.get("run_id")
-            and receipt.get("schema") == fixture.get("schema")
+    status = manifest.get("status")
+    require(status in {"verified", "passed"},
+            "Only a verified run can be finalized.")
+    verify, result = _validate_run_evidence(path.parent, manifest)
+    fixture = manifest["fixture"]
+    receipt = _private_json(cleanup_path, "cleanup receipt")
+    require(cleanup_path.parent == path.parent
+            and receipt.get("run_id") == fixture["run_id"]
+            and receipt.get("schema") == fixture["schema"]
             and receipt.get("schema_absent") is True
             and receipt.get("fixture_files_absent") is True,
-            "Cleanup receipt does not confirm this run's schema and fixture directory are absent.")
-    try:
-        relative = cleanup_path.relative_to(path.parent).as_posix()
-    except ValueError:
-        raise ManifestError("Cleanup receipt must live under the run artifact directory.") from None
-    manifest["status"] = "passed"
-    manifest.setdefault("evidence", {})["cleanup"] = relative
-    write_manifest(path, manifest)
+            "Cleanup receipt does not belong to this run.")
     compatibility_path = path.with_name("run.json")
+    require(compatibility_path.is_file(), "The compatibility run.json is missing.")
+    if status == "passed":
+        # Recover a crash/failure after manifest.json committed but before the
+        # compatibility run.json write. A fully completed second finalize is
+        # rejected, while this specific partial state is repaired without UI.
+        compatibility = _private_json(compatibility_path, "compatibility run.json")
+        require(compatibility.get("status") == "verified"
+                and compatibility.get("run_id") == manifest.get("run_id"),
+                "Finalization already completed or compatibility evidence is mismatched.")
+        write_manifest(compatibility_path, manifest)
+        return manifest
+    manifest["status"] = "passed"
+    manifest.setdefault("evidence", {})["cleanup"] = cleanup_path.relative_to(path.parent).as_posix()
+    write_manifest(path, manifest)
     if compatibility_path.is_file():
         write_manifest(compatibility_path, manifest)
     return manifest

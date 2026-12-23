@@ -189,3 +189,31 @@ git diff --check
 ~~~
 
 小步开发沿用当前 main 追加 commit 并正常 push。独立功能、并行开发或需要隔离评审时建分支，同一工作项的多个 commit 沿用同一分支。产品侧的 testID 或构建改动成熟后按工作项统一集成，集成时记录双方 commit。
+
+## 实时单步 Agent CLI 与 Activity API probe
+
+当前交互宿主未暴露 Maestro MCP 时，可用 agent_cli_step.py 在一台专用 iOS Simulator 上做受控单步实验。它在等待决策期间独占设备锁，每一步先读取新的 hierarchy，再核对 observation_id、页面锚点、唯一启用候选，执行仅含一个 tapOn 的临时 flow，并重新读取页面。消息页的同名「去登录」、重复、禁用、空树、遮罩和过期 observation 都会零点击停止。它不读取或输入账号、验证码、密码或消息正文。
+
+~~~bash
+export APP_REPO=/absolute/path/to/tennis_data_master_app
+export IOS_DEVICE_ID=<dedicated-simulator-udid>
+export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
+export MAESTRO_BIN="$HOME/.local/share/maestro/cli-2.14.0/bin/maestro"
+export MAESTRO_DRIVER_STARTUP_TIMEOUT=240000
+mkdir -p artifacts/ios-run/agent-cli-step
+printf '{"candidate":0}\n{"candidate":0}\n' | \
+  python scripts/agent_cli_step.py --device "$IOS_DEVICE_ID" \
+  --artifacts "artifacts/ios-run/agent-cli-step/<request-id>"
+~~~
+
+每次实验的 transcript.jsonl、observation 页面树、单步 flow、截图和 Maestro 日志留在私有 artifacts。实际交互 Agent 选择应逐条输入 JSON；上面的两行仅是本地手工示例，不能作为 AI 证据。完成后释放设备，再单独运行 bash scripts/run-ios-smoke.sh "$APP_REPO" --expo-go 8003 作为 fixed_cli 对照。
+
+私有无视频练习 API gate 使用隔离 PostgreSQL 和现有消息 fixture 的 A/B 合成账号：
+
+~~~bash
+export TENNIS_API_ENV=development
+export TENNIS_MOBILE_TEST_DSN='postgresql://<local-user>:<local-password>@127.0.0.1:<port>/tennis_mobile_e2e_activity'
+python adapters/tennis_backend/probe_activity_api.py --app-repo "$APP_REPO" --platform ios
+~~~
+
+它创建唯一 run_id 标题的 casual_hit、private Activity，不上传视频或课程；A 查询成功，B 得到 404 TENNIS_ACTIVITY_NOT_FOUND，A 删除后再查 404，并以独立只读连接核对软删除 deleted_at 和零关联视频。写入结果不明时该 probe 只查询状态，不自动重放。结果将 API、business verifier 和 cleanup 分开写入 artifacts/backend/activity-probe-*/result.json。

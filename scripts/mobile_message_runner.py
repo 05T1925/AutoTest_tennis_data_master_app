@@ -21,6 +21,8 @@ from uuid import UUID, uuid4
 ROOT = Path(__file__).resolve().parents[1]
 FLOWS = ROOT / "maestro" / "message"
 FIXTURE = ROOT / "adapters" / "tennis_backend" / "mobile_message_fixture.py"
+DEFAULT_MAESTRO_STAGE_TIMEOUT_SECONDS = 420
+MAX_MAESTRO_STAGE_TIMEOUT_SECONDS = 900
 sys.path.insert(0, str(FIXTURE.parent))
 sys.path.insert(0, str(ROOT / "scripts"))
 from artifact_hash import sha256_path  # noqa: E402
@@ -135,6 +137,25 @@ def validate_junit(path, stage, exit_code):
 def require(condition, message):
     if not condition:
         raise RunError(message)
+
+
+def maestro_stage_timeout_seconds(env):
+    raw = env.get("AUTOTEST_MAESTRO_STAGE_TIMEOUT_SECONDS", str(DEFAULT_MAESTRO_STAGE_TIMEOUT_SECONDS))
+    try:
+        seconds = int(raw)
+    except (TypeError, ValueError):
+        raise RunError("AUTOTEST_MAESTRO_STAGE_TIMEOUT_SECONDS must be an integer.") from None
+    require(60 <= seconds <= MAX_MAESTRO_STAGE_TIMEOUT_SECONDS,
+            "Maestro stage timeout must be between 60 and 900 seconds.")
+    startup_raw = env.get("MAESTRO_DRIVER_STARTUP_TIMEOUT")
+    if startup_raw:
+        try:
+            startup_ms = int(startup_raw)
+        except (TypeError, ValueError):
+            raise RunError("MAESTRO_DRIVER_STARTUP_TIMEOUT must be milliseconds.") from None
+        require(0 < startup_ms <= seconds * 1000 - 30_000,
+                "Maestro driver startup budget must leave 30 seconds for the stage flow and cleanup.")
+    return seconds
 
 
 def read_fixture(path):
@@ -332,6 +353,7 @@ def run_flow(artifacts, stage, serial, env):
     }
     result_path = output / "stage-result.json"
     atomic_json(result_path, record)
+    stage_timeout = maestro_stage_timeout_seconds(env)
     started = time.monotonic()
     with (output / "maestro.log").open("wb") as log:
         try:
@@ -340,7 +362,7 @@ def run_flow(artifacts, stage, serial, env):
                 "--debug-output", str(output / "debug"), "--flatten-debug-output",
                 "--test-output-dir", str(output / "screenshots"),
                 "--format", "junit", "--output", str(junit), str(FLOWS / f"{stage}.yaml"),
-            ], env=env, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=180)
+            ], env=env, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=stage_timeout)
         except (OSError, subprocess.SubprocessError) as error:
             reason = "maestro_timeout" if isinstance(error, subprocess.TimeoutExpired) else "maestro_execution_error"
             record.update(status="failed", failure_code=reason,
@@ -673,8 +695,9 @@ def run_locked(args, env, fixture, fixture_dir, serials, app_id, origin, platfor
         atomic_json(artifacts / "result.json", {
             "run_id": run_id, "gate": gate, "verified": True,
             "platform": platform, "app_id": app_id, "build_id": build_id,
-            "database": fixture["database"], "fixture_dir": str(fixture_dir),
-            "message_id": receipt["message_id"],
+            "database": fixture["database"], "schema": fixture["schema"],
+            "fixture_dir": str(fixture_dir), "message_id": receipt["message_id"],
+            "client_message_id": receipt["client_message_id"],
         })
         print(f"{gate.title()} UI stages and read-only verification passed. Stop the fixture and confirm teardown.")
     except BaseException as error:

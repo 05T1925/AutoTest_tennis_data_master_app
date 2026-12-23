@@ -42,6 +42,8 @@ serve 只创建本轮 fixture，绑定本机 loopback，并输出 mode 0600 的 
 | privacy.cross_account | A 的私有 Activity/Video，B 的非成员身份 | A 可见、B 返回未授权/不存在且不泄露元数据 | 私有对象、媒体和本轮权限关系 |
 | coach.lesson | 教练、学员、课程、教学笔记和关系 ID | 成员关系、笔记作者、课程归属、跨账号访问限制 | 课程、关系、笔记及媒体 |
 
+activity.private-practice 使用开发环境隔离 PostgreSQL 与 A/B 合成账号；只读 verifier 核对 A/B API 权限、Activity 字段、0 个视频、deleted_at 和唯一 run_id。API 写结果未知时按标题或 ID 回查，禁止自动重发。
+
 场景适配器不新增绕过认证、万能 token、隐藏管理接口或发布构建后门。需要产品支持的新关系或权限时，先记录最小 API/fixture 需求并取得产品侧实现，再把只读 verifier 加入 AutoTest。
 
 ## 证据要求

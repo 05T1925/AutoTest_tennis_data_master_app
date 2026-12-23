@@ -366,6 +366,18 @@ class MessageRunnerTest(unittest.TestCase):
         self.assertEqual(stage["failure_code"], "maestro_timeout")
         self.assertEqual(stage["maestro_log"], "b-ready/maestro.log")
 
+    def test_maestro_stage_budget_keeps_driver_startup_in_milliseconds(self):
+        self.assertEqual(runner.maestro_stage_timeout_seconds({}), 420)
+        self.assertEqual(runner.maestro_stage_timeout_seconds({
+            "MAESTRO_DRIVER_STARTUP_TIMEOUT": "240000",
+            "AUTOTEST_MAESTRO_STAGE_TIMEOUT_SECONDS": "300",
+        }), 300)
+        with self.assertRaises(runner.RunError):
+            runner.maestro_stage_timeout_seconds({"MAESTRO_DRIVER_STARTUP_TIMEOUT": "240000",
+                                                  "AUTOTEST_MAESTRO_STAGE_TIMEOUT_SECONDS": "260"})
+        with self.assertRaises(runner.RunError):
+            runner.maestro_stage_timeout_seconds({"AUTOTEST_MAESTRO_STAGE_TIMEOUT_SECONDS": "oops"})
+
     def test_flow_rejects_zero_case_junit_when_maestro_exits_zero(self):
         artifacts = self.root / "run-zero"
         artifacts.mkdir()

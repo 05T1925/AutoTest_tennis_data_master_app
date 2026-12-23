@@ -133,6 +133,30 @@ python scripts/run-ios-message.py --app-repo "$APP_REPO" "$FIXTURE_FILE" \
 
 本轮 AutoTest 50 项单测通过；跨仓 iOS / Android fixture API probe 与 cleanup 也真实通过，详情和生命周期日志在 artifacts/backend/message-probe-ju5ys5kq/、message-probe-hc1k2efb/ 和 artifacts/backend/fixture-lifecycle/<run_id>/fixture.log。双账号设备 gate 未运行。
 
+## 2026-12-23 实时 Agent 步进与固定 CLI 对照
+
+本轮起点 AutoTest d64cbf6ffd8a870d0544b2822d5aa41797e40e94、产品 b6b157f315fba9dbb9f25f39eff4bc38b9d913cd。首轮发现 Maestro 重建 XCTest 后首个页面树可能仍是系统动画/加载状态，临时锁定页面会被错误归为 unexpected。没有点击未知页；加入基于当前语义树的页面锚点和状态栏瞬时字段过滤后，从真实 Maestro hierarchy 读取到唯一启用的关注登录入口。
+
+当前 Agent 会话没有 Maestro MCP 四个工具，因此实际模式是 agent_cli_step，不是 agent_mcp。固定 Maestro CLI 仅执行每个由 Agent 基于新观察单独选出的单个语义 tap；入口在决策期间持设备锁，再检查 observation_id、页面锚点和唯一启用候选，派发后重读页面和后置断言。录制的完整 run 位于 artifacts/ios-run/agent-cli-step/real-complete-v5/：
+
+- 起始页面关注内容游客门槛，唯一候选「去登录」；Agent 选 candidate 0，1 次派发后标题为「登录网球账户」的页面通过后置断言。
+- 新 observation 显示登录页和唯一「关闭登录」；Agent 再独立选 candidate 0，1 次派发后关注登录提示恢复，后置断言通过。
+- 两次决策、两次语义操作、0 次错误点击。transcript 同时记录 request_id、run_id、每步 observation_id、锚点、候选、选择、页面后状态、断言、决策等待时间与动作耗时。原始 hierarchy、单步 flow、CLI 日志和失败尝试一并保留。首页→关注的起点动作已加入状态机和单测；本轮实际设备起点由固定 Maestro 准备 flow 放在关注页，未把未获审批的三步重试写成通过。
+
+错误页正反对照也实际完成：在消息游客页运行 agent_cli_step 只读取页面，识别消息限制后报 wrong_page_messages，候选数为 0、错误点击 0、没有派发 tap。单测另外覆盖消息页同名「去登录」、重复、禁用、空树、状态栏变化、页面变更、越界和锁占用。早期登录动作后的 hierarchy 连接超时记录在 real-run-4/，没有重发点击；随后新 Agent 观察再次决定关闭登录。
+
+Agent 步进结束后，同一 iPhone 17 Simulator、iOS 27.0、Expo Go 54.0.7、本地 Metro 和产品 HEAD 上的固定 CLI 全量回放通过，1/1 JUnit、0 failures、57 秒，见 artifacts/maestro/ios-guest-expo-go.eeKXH2/junit.xml。两种模式共有的断言是关注门槛→登录标题→退出后门槛恢复；完整 flow 另外覆盖消息和我的游客限制、创建菜单、日记三类登录拦截。Agent 单步不进入消息或写业务场景。
+
+## 2026-12-23 业务 API 与收尾证据
+
+在全新 PostgreSQL 17 集群 127.0.0.1:55432、专用数据库 tennis_mobile_e2e_activity 上，iOS loopback 的无视频私有练习 probe 实际通过。唯一活动 run 413fb2f8370c：A 创建 casual_hit/private Activity 返回 201，详情 200、owner/can_manage 正确、0 视频、analysis none；B 获 404 TENNIS_ACTIVITY_NOT_FOUND 且未返回私有内容；A 再读成功、软删除返回 deleted_at，删除后 404；read-only verifier 查得一行软删除 Activity、0 个 active video。随后 SIGTERM，独立 cleanup 确认专属 schema 与本轮临时目录消失。结果分层收据：artifacts/backend/activity-probe-31ey8jn0/result.json。写请求结果未知时实现只做按 run 标题/ID 回查，不重复 POST/DELETE。
+
+同一个全新隔离集群上，iOS loopback 消息 probe ffb9d55335f6 和 Android 10.0.2.2 origin probe 83ba55912a28 都通过 API 与 teardown 回读：artifacts/backend/message-probe-rb9v2vlw/result.json、artifacts/backend/message-probe-bg8__1ac/result.json。
+
+finalize 修复现在重新读取全部实际 JUnit、阶段收据与顺序，匹配 verify 的 run/schema/唯一 count/message/client ID 和 result/build/database，并检查 cleanup receipt。同一 run 只有在证据完整和 schema/fixture 清理确认后才能通过；兼容 run.json 写入中断允许从完全验证的文件修复，不再触发 UI。iOS driver startup milliseconds 必须少于每阶段秒预算并留 30 秒余量；默认 stage budget 420 秒，上限 900 秒。消息重试仍禁止。
+
+最终 AutoTest unittest 87 项通过；Python compile、入口帮助、Bash/Node syntax、Maestro 2.14.0 11 个 flow check-syntax 与 git diff --check 均通过。产品 Node 91 项中 84 通过、7 跳过；TypeScript --noEmit 通过。活动数据库与消息 API 实测都是专用本机隔离库；结束后已停库并删除临时数据目录和产品忽略网络文件。
+
 
 ## 2026-12-23 失败分阶段 runner 与游客流程扩展
 

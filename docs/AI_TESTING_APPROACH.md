@@ -4,7 +4,7 @@
 
 目标是让 AI 根据自然语言任务读取真实 App 页面、操作控件、检查页面状态，并用独立业务查询核验重要操作。消息案例为 A 登录发消息，B 在另一设备收到相同正文，服务端只有一条正确归属的记录。
 
-AutoTest 提供 Android 与 iOS Maestro 游客流程、共享导航步骤、双设备消息运行器、隔离 fixture、只读 verifier 和跨仓 API probe。本轮在 AutoTest 759fff9 / 产品 b6b157f 基线上补强每阶段的原子收据、JUnit flow/计数门禁、同一 run_id 一次发送，以及 UI 失败后保留独立只读诊断；72 项 runner 和选择分析单测全部通过。iOS 27.0 + Expo Go 54.0.7 上的 Maestro CLI 流程真实通过，扩展到记录练习、比赛、课程的登录拦截与取消恢复。运行器平台转场仍为 mock regression，没有将其作为真实双账号 UI 证据。历史 API probe 的真实结果见各平台验收记录。
+AutoTest 提供 Android 与 iOS Maestro 游客流程、共享导航步骤、双设备消息运行器、隔离 fixture、只读 verifier 和跨仓 API probe。本轮 AutoTest d64cbf6 / 产品 b6b157f 完成 iOS agent_cli_step 实时逐步导航：Agent 在最新页面观察后各选择关注页「去登录」和登录页「关闭登录」，两条后置断言通过；真实消息页拒绝同名登录控件且零点击。随后独立 fixed CLI 回放 1/1 通过。双账号消息 runner 的 finalize 证据读取和 timeout budget 加固通过 87 项全量单测。隔离 PostgreSQL 上私有练习 Activity API 以及 iOS/Android 消息 API/cleanup probe 实际通过。详情与证据按来源分列在 [iOS 验收记录](IOS_VALIDATION.md)。
 
 ## AI 如何操作 App
 
