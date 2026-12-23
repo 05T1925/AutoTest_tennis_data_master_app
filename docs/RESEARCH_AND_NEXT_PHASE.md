@@ -1,6 +1,36 @@
 # 公司与开源移动端自动化测试调研
 
-## 从已有回归到可判定的双账号测试
+## 8279ae7 复核 · 下一步用实时页面决定动作
+
+AutoTest 8279ae7、产品 b6b157f。已复跑 72 项单测及 11 个 Maestro flow 的语法检查。回读 iOS Expo Go 的历史 JUnit 为 1 例成功、84.932 秒。历史平台 API 收据 a52b6b24121f 和 add0194995ca 都记录 API 与清理通过。三类日记登录拦截已进入游客回归。下一轮直接执行[工作提示语](../NEXT_PHASE_EXECUTION_PROMPT.md)。
+
+### 让 AI 测试结果可复核
+
+本机已登记 Maestro stdio 服务，本次交互宿主仍未提供对应工具。把“谁决定动作”和“设备通过什么接口执行”分别记录。以下两种 Agent 实验均需当轮的真实决策和设备反馈。
+
+| 执行方式 | 谁决定下一步 | 通过依据 |
+| --- | --- | --- |
+| agent_mcp | 当前交互 Agent 读最新 inspect_screen 后选择 | 真实 MCP 调用、前后页面及任务断言 |
+| agent_cli_step（拟新增） | 当前交互 Agent 读实时 CLI hierarchy，逐步返回当前候选编号或停止 | 每次观察、选择和派发的关联记录及页面断言 |
+| fixed_cli | 仓库中的固定 YAML | 相同起点的独立回放与 JUnit |
+| offline | 历史或合成材料 | 只报告定位、页面识别和拒绝策略测试 |
+
+最小对照使用两个都有「去登录」的页面。关注页同时出现「关注内容需要登录」才符合目标。消息页的提示是「登录后可以查看通知、私信和好友消息请求。」。对任务“从关注进入登录”而言，即使按钮完全匹配，消息页也应停止。正常组完成退出后要重新看见关注提示。两轮按这些业务断言对照，忽略运行 ID 和时间戳等自然差异。
+
+- 公司移动测试项目记录过同一应用的错页误点。改成页面锚点加目标约束后，iPhone 导航和拒绝探针 13/13 符合预期，Android 10/10。另一组双端对照保留了业务核验故意失败、清理成功的组合。这里借鉴反例设计和按业务状态对照的方法。验收针对公司合成 App，范围限于对应探针。此次知识库链接仍落到 SSO，GitLab 检索已知项目为空，内部依据为本机可读 checkout 的验收记录。
+- Maestro 2.14.0 的 CLI 默认导出普通 JSON，--compact 导出 CSV。MCP 导出含 elements 和 c 的紧凑 JSON，iOS 标签字段可能为 a11y，部分值按默认值省略。现有离线分析器识别 children 和 attributes.accessibilityText，需按来源解码。上下文中的 overlay、stale 目前由调用方指定，真实设备要另查遮罩与页面变化。[CLI 源码](https://github.com/mobile-dev-inc/Maestro/blob/cli-2.14.0/maestro-cli/src/main/java/maestro/cli/command/PrintHierarchyCommand.kt) · [MCP 输出格式](https://github.com/mobile-dev-inc/Maestro/blob/cli-2.14.0/maestro-cli/src/main/java/maestro/cli/mcp/tools/ViewHierarchyFormatters.kt)
+- Callstack 的 agent-device 只在最新快照内解释控件引用。AndroidWorld 把任务目标、初始化、成功判定与清理放在任务契约内。AutoTest 可以沿用当前 Maestro 驱动，用本轮观察限定引用，并让固定验收逻辑保留最终判定权。[agent-device](https://github.com/callstack/agent-device) · [AndroidWorld](https://github.com/google-research/android_world/blob/main/android_world/task_evals/task_eval.py)
+
+### 补齐可靠性与首个网球场景
+
+1. 消息阶段已校验 JUnit。新发现位于[最终收尾](../scripts/run_manifest.py)。用临时目录构造 verified 前台清单，登记三份 JUnit 和 verify.log，仅落盘 manifest.json 与合格的 cleanup.json，调用 finalize_manifest 得到 passed。下一轮补实际文件、阶段完整性和同轮身份回读，另测双份清单写入中断。这个反例只涉及合成输入。
+2. [消息运行器](../scripts/mobile_message_runner.py) 的单阶段进程上限 180 秒，小于已用于 iOS 游客的驱动启动上限 240 秒。两值作用层次不同，这是潜在的提前终止风险。原生消息设备实测仍待构建。
+3. 产品的无视频练习可用已有合成 A/B 直接做本地 API 场景。创建后依次验证 A 可见、B 读取同一私有对象返回指定 404、A 再读成功。删除后再验 A 读不到，同时保留数据库软删除事实。最后单独检查测试环境清理。先做该场景可避免把媒体处理和账号权限故障混在一起。[产品接口](https://github.com/annanliannan/tennis_data_master_app/blob/b6b157f315fba9dbb9f25f39eff4bc38b9d913cd/backend/app/uploads/router.py#L51) · [删除和详情](https://github.com/annanliannan/tennis_data_master_app/blob/b6b157f315fba9dbb9f25f39eff4bc38b9d913cd/backend/app/uploads/service.py#L1047)
+4. 原生验收前再对照构建交接要求。当前 runner 接收制品路径和 build-source，校验安装摘要，尚未直接消费 build_manifest.py create 产生的整份清单。后续核对来源、产品 SHA、runtime 和 API origin 的一致性，明确哪些来自构建记录、哪些来自运行时观察。
+
+## 709a7de 历史复核 · 消息阶段诊断
+
+以下为前一轮发现。单阶段 JUnit、UI 失败后只读诊断和两平台前台清理复查已在 8279ae7 落地。
 
 本次复核使用 AutoTest 709a7de 和产品 b6b157f。先处理消息失败时的诊断，再做 iOS 游客 AI 探索。首个新增网球业务选无视频练习记录，便于单独验证保存、回看和可见性。以下是设计与替身复核结果，设备实测以平台验收记录为准。
 

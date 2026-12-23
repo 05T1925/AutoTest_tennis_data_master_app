@@ -1,49 +1,46 @@
-# 下一轮执行提示语 · 消息失败核验与 iOS 游客 AI 对照
+# 下一轮执行提示语 · 让 AI 在 iOS 上逐步操作，并验证首个网球业务
 
-在 AutoTest 的 main 上继续开发。先读 AGENTS.md、README、[研究与场景矩阵](docs/RESEARCH_AND_NEXT_PHASE.md)、[AI 操作规范](docs/AI_MCP_RUNBOOK.md)、[iOS 验收](docs/IOS_VALIDATION.md)及[Android 验收](docs/ANDROID_VALIDATION.md)。显式指定 APP_REPO，检查两个 checkout 的 HEAD、工作区及 AutoTest 远端 main，保留已有改动。调研时产品基线为 b6b157f，实际以现场为准。沿用 Maestro 2.14.0、Python runner 和现有 adapter。目标是验证用户能否完成操作和看到正确结果。
+你负责在 AutoTest main 完成开发、实测、审核和提交。先读 AGENTS.md、README、[本轮研究](docs/RESEARCH_AND_NEXT_PHASE.md)、[iOS 指南](docs/IOS_VALIDATION.md)、[AI 操作规范](docs/AI_MCP_RUNBOOK.md)与[夹具契约](docs/FIXTURE_CONTRACTS.md)。产品 checkout 通过 APP_REPO 指定。核对两个仓库 HEAD 和工作区、AutoTest 的 origin/main，保留已有改动。研究基线为 AutoTest 8279ae7、产品 b6b157f，使用现场最新兼容版本。
 
-已有 iOS Expo Go 游客导航、创建菜单、日记选项、取消和发布拦截回放。平台网络适配、两个消息入口和两平台 API probe 均已存在。先读代码，避免重复实现。历史探针 iOS e936dd73d80a、Android 37d2af1758bd 只覆盖本机后端。
+基线已有 72 项单测、11 个 YAML、消息异常诊断、双平台前台清理复查、构建与运行清单、历史树分析器。Expo Go 已跑过练习、比赛、课程登录拦截。按以下顺序完成三个独立增量。某一项缺环境时继续其余任务。已验证的历史回归只作对照。
 
-## 工作一 · 先让双端消息失败可判定
+## 1. 首要目标 · 让当前交互 Agent 依据实时页面决定下一步
 
-即使没有设备、安装包、MCP 或数据库也能完成以下开发。先用 tests/test_android_message_runner.py 和 tests/test_ios_message_runner.py 的替身复现，再修改 scripts/mobile_message_runner.py。保留现有命令行和成功收据的兼容性。
+使用同一台专用 iOS Simulator、Expo Go SDK 54、同一份本地 Metro 与回环配置。复用 scripts/ios-target.cjs、scripts/run-ios-smoke.sh 的设备、宿主和项目核对。拆出可复用的启动准备，停在推荐页。原有完整 smoke 入口继续可用。确认单设备单执行者，Agent 会话与固定回放串行交接。只在获准的本机环境操作。
 
-1. 在 run_flow 校验单阶段 JUnit。按 2.14.0 的实际 XML 确认进程成功、对应当前 flow、恰好一个成功用例且计数一致。覆盖正常、缺失、损坏、零例、错误 flow、跳过、失败、非零退出码。真实 JUnit 含设备标识，构造脱敏样例。验证失败须保留原始材料。
-2. 复用 run.json 作为本轮身份，在独立的阶段记录中保存执行顺序、耗时、UI、数据库、清理和故障分类。每个已认领的 run 在可处理的异常下也有可读结果。进程突然退出时保留未完成状态。继续只为 UI 和业务均通过的运行生成兼容的成功 result.json。用临时文件和原子替换防止半份 JSON，同一 run_id 禁止再次发消息。
-3. B 就绪失败时禁止启动 A。a-send 包含登录、输入和点击，进入该阶段后如无法判断点击是否发生，记录发送结果未知。A 超时或 B 接收失败后，fixture 仍可用时调用已有只读 verify 做限时诊断。记录零条、唯一匹配、重复、归属异常、核验不可用，保留首次 UI 故障和非零退出码。可沿用已有 verifier 错误契约，调整时同步检查 probe 和空会话预检。仅有唯一记录也不能把 UI 失败改成通过。禁止自动重发或用 API 补发。
-4. 把后台入口的前台清理复查扩展到 Android，沿用 iOS 的 check-cleanup。两端核对前次 result.json 与 run.json 的 run_id、平台、App、构建、数据库和原始临时目录，确认前次 schema、临时目录均已消失。核对新旧 run_id 不同。前次材料缺失、身份不符或清理未确认时，在任何 UI 操作前退出。保留原始收据，另记本次复查。外部启动的 fixture 由启动者停止，清理未回读时标 pending。
-5. 交付替身回归，至少覆盖 B 未就绪、A 超时但已入库、B 超时且零条、重复记录、只读核验本身超时、旧 run 被复用、清理残留、两平台正常前台转后台。逐例断言发送阶段调用次数、verifier 次数、首个故障、退出状态及材料。重复旧 run 的用例应零次发送。
+给实际操作者的自然语言目标如下。只把目标和当前观测交给决策方，预设断言由执行器保留。
 
-## 工作二 · iOS 游客 AI 探索与固定回放
+> 以游客身份找到关注内容的登录入口，确认能打开登录页，然后退出登录页，回到刚才的关注页面。全程不输入信息、不获取验证码、不提交登录。
 
-先在历史失败页面树或脱敏样例上检查目标选择。原断言「发布动态」未命中，树里同时存在说明「发布动态，或记录一次网球活动」和按钮「发布动态，发布到社区」。加入同名双候选、禁用、遮罩、过期、空树、待发送消息等反例，要求停止并说明原因。离线结果记为选择器分析。
+### 在现场选择可用入口
 
-具备专用 Simulator、匹配的 Expo Go、同 checkout 的本地 Metro、回环 API 配置后，按 iOS 指南复跑游客基线。确认当前交互 Agent 可调用 Maestro 的 list_devices、inspect_screen、take_screenshot、run 并已完成正常审批。交接前确认上一个执行器已释放设备。
+- 当前宿主已暴露且可以批准 Maestro 的 list_devices、inspect_screen、take_screenshot、run 时，按 MCP 规范做 agent_mcp。启动前只核对一次工具目录及目标设备。配置已注册、协议握手成功、其他插件存在同名工具均不能替代实调。
+- 宿主未提供 Maestro 工具时，开发并使用独立的 agent_cli_step 模式，沿用已允许的本机 Maestro CLI。由当前 Agent 实际阅读每次观察结果，再向受控入口提交一次动作。设备操作仍走宿主正常授权。若某项操作遭拒，遵守该决定。这个实验独立报告，MCP 调用数按实际填写。
+- 两种模式共用访客任务及后置断言，任选可用的一种先做实测。保留 fixed_cli 作为独立回放。跑整段 YAML、按固定数组循环下一步、离线分析历史树都不能记作 Agent 决策。
 
-> 以游客身份从推荐进入关注，打开登录再关闭。确认登录标题消失，关注提示和去登录按钮恢复。检查消息和我的游客限制。从首页打开创建菜单，进入网球日记，检查练习、比赛、课程三个选项，返回并关闭，确认菜单消失且推荐恢复。每步观察当前页面，再选唯一可操作目标，只做一次导航，重新观察并核对结果。遇遮罩、歧义或目标缺失时停止。全程不提交登录、不输入或发布内容。
+### 最小实现与验收
 
-Agent 结束后确认 MCP 会话释放，才在相同项目、宿主、设备和起始状态用 CLI 独立回放。按共同步骤比较，单列 CLI 额外覆盖的发布拦截。分别报告工具实调、完成步骤、错误点击、主动停止、首个失败、耗时、JUnit、截图和页面树。缺少 MCP 时继续离线分析和可执行的 CLI 工作。新场景优先补「记录练习 → 需要登录 → 先看看 → 日记选项仍可用 → 取消」，按实机树确定断言。固定 happy path 保持零模型调用。
+1. 先实测 Maestro 2.14.0 对指定 UDID 的 hierarchy 输出和单步 flow 能否连续附着当前 Expo Go 页面。默认 hierarchy 为 JSON，--compact 为 CSV。复用 scripts/analyze_ios_hierarchy.py 的遍历逻辑，保留其离线用法。MCP 的紧凑 JSON 另按实际格式读取。CLI 单步 flow 限一个登记的 tapOn 和必要的前后断言，禁止 launchApp、clearState、坐标点击和任意脚本。若驱动重连导致页面重置，保留失败，先解决附着问题。
+2. 单步入口可采用持续持锁的交互进程。每步输出 observation_id、页面锚点、当前允许的候选编号及可用状态，等待 Agent 选择编号或停止。执行前复核当前设备、页面及唯一目标。候选只在当前观察有效。执行后重新读树并核验；派发结果不明时停止。设备锁要覆盖等待决策期间，退出或取消时释放。只需支持本任务，避免建设通用控制平台。
+3. 同名「去登录」是重点反例。只有显示「关注内容需要登录」的当前页可进入本任务的登录页。消息游客页也有「去登录」，必须零点击。登录页只允许「关闭登录」。遮罩与树冲突、目标重复、禁用、过期观察、空树、越界操作均应停止。能在真实模拟器准备错页时增加一次真实拒绝对照，其余用脱敏样例标注来源。
+4. 正例逐步核对关注提示、登录标题、关闭后标题消失且关注提示和按钮恢复。记录每步前后观察、Agent 选择、实际派发、结果和耗时，区分观察、决策与驱动启动耗时。用独立 request_id 保存私有 transcript、截图、页面树及失败现场。重启相同项目恢复相同起点，运行现有完整固定回放，只比较两者共有的断言。分别报告 Agent 步数、错误派发次数、拒绝样本数和 CLI JUnit。设备不可用时完成入口与离线正反例，标明实测阻塞点。
 
-## 验证与交付
+## 2. 消息运行器 · 修正已复现的收尾问题和超时预算
 
-从 AutoTest 根目录执行，先按平台指南准备 JDK 17 和 MAESTRO_BIN。
+- 在 tests/test_run_manifest.py 先重现只有 manifest.json 和 cleanup.json、缺少实际 JUnit 与 verify.log 仍可 passed。修改 scripts/run_manifest.py 和相关测试。前台需要 b-ready、a-send、b-receive，后台需要 b-ready、b-background、a-send、b-restore。逐一检查阶段身份、顺序、退出码和实际报告，复用已有 validate_junit。兼容真实相对与绝对 flow 路径。核对 verify.log 的 run_id、schema、唯一数量及 message_id 与 result.json、manifest 和 cleanup 的对应关系。路径限定在本轮私有目录。损坏、缺失、混入其他轮材料时以非零退出，保留 verified 或明确标记证据不全。对缺失、错配、完整成功及重复 finalize 写回归。验证 manifest.json 和兼容 run.json 部分写入失败后的可恢复性，避免触发业务重跑。
+- scripts/mobile_message_runner.py 的外层 timeout=180 秒可能先于 iOS 驱动启动预算 240000 毫秒退出。显式区分毫秒和秒，在有界启动预算上加阶段执行与收尾余量。对非法配置、超时、保留首个错误和禁止重发做快速替身测试。保留 YAML 原有业务等待。无需为测试实际睡眠数分钟。
 
-~~~bash
-.venv/bin/python -m unittest discover -s tests -v
-.venv/bin/python -m py_compile scripts/*.py adapters/tennis_backend/*.py
-.venv/bin/python scripts/run-ios-message.py --help
-.venv/bin/python scripts/run-android-message.py --help
-.venv/bin/python adapters/tennis_backend/probe_message_api.py --help
-.venv/bin/python adapters/tennis_backend/mobile_message_fixture.py --help
-bash -n scripts/run-ios-smoke.sh
-bash -n scripts/run-android-smoke.sh
-node --check scripts/ios-target.cjs
-"$MAESTRO_BIN" check-syntax maestro/*.yaml maestro/message/*.yaml
-git diff --check
-~~~
+## 3. 网球业务 · 完成无视频私有练习的本地 API 验收
 
-若触及 fixture 或后端契约，在本机专用空 PostgreSQL 和开发配置上分别复跑受影响平台的 probe，核对清理。产品消息静态脚本的 async-storage 断言为既有基线，涉及该路径时复核。
+对照产品 app/app/create-activity.tsx、app/api/uploads.ts、backend/app/uploads/{router,schemas,service}.py。复用 AutoTest 已有本机 fixture、合成 A/B 登录、隔离 PostgreSQL、只读连接及清理回读。提取必要共用逻辑，保留原消息入口与默认参数。先用 iOS 回环配置做一条完整链路，无需安装包或模拟器。
 
-有可信原生构建、两台专用设备和隔离 fixture 时，按对应平台指南使用 run-ios-message.py 或 run-android-message.py。iOS 额外传 --build-app，要求内嵌 main.jsbundle。先跑前台，停止 fixture 并核对清理，换新 fixture 跑 --background --foreground-evidence。只对实际页面恢复下结论，进程延续、传输方式和推送需要各自证据。Expo Go 只用于游客路径。
+1. A 通过 POST /api/v1/tennis-activities 创建一条标题包含 run_id 的对打练习，activity_type=casual_hit、default_visibility=private，不带视频和课程。预期 201。只提交一次，保存返回的唯一 ID。
+2. A 读取详情应为 200。核对 ID、归属、标题、can_manage、空 videos、video_count=0、analysis_status=none。在同一轮让已认证 B 读取同一对象，预期 404 和 TENNIS_ACTIVITY_NOT_FOUND，响应中无私有内容。A 再读成功，排除对象本身缺失。
+3. 只读核对 schema 内唯一活动和零关联视频。A 通过产品 DELETE 删除一次，核对 success、ID、deleted_at 和之后的 404。数据库按软删除核验，本轮 schema 仍在时应能查到带 deleted_at 的原记录。单独验证重复记录、读错 ID、异常中止与清理失败。写入结果不明时先查询，禁止自动重放。
+4. 无论成功或失败，停止本轮服务，独立回读 schema 和临时目录已清理。报告中分开列 api、business_verify 和 cleanup。复用 API probe 的结果约定，设备、App build 与 JUnit 字段按实际适用范围记录。后续原生 UI 再复用同一 verifier，UI 场景由用户路径创建对象。
 
-更新验收文档，写清真实执行、替身验证、历史证据和阻塞原因。原始产物留在本机私有 artifacts，公开摘要只用别名与脱敏结果。按 AGENTS.md 在 AutoTest main 小步追加提交，用 05T1925 <188855832+05T1925@users.noreply.github.com> 作为作者和提交者，正常推送，核对 GitHub SHA 和两个 checkout 的状态。交付命令、通过数、首个失败及下一步。
+## 交付
+
+- 运行 .venv/bin/python -m unittest discover -s tests -v、Python 编译、入口帮助、Bash 与 Node 语法、Maestro 2.14.0 check-syntax maestro/*.yaml maestro/message/*.yaml 和 git diff --check。按实际数量报告。若修改共用 fixture，再跑受影响的两平台消息 API probe。确认旧入口兼容。
+- 更新对应验收文档和新入口的复跑命令，提供真实操作、拒绝反例、固定回放、业务核验和清理的证据路径。原始截图、页面树、日志、设备标识、凭据与公司材料留在私有目录。停止本轮启动的资源，保留原始失败。
+- 原生双账号 UI 按[构建交接](docs/PRODUCT_BUILD_HANDOFF.md)另行进入，已有缺项只报告变化。按 AGENTS.md 使用 05T1925 <188855832+05T1925@users.noreply.github.com> 在 AutoTest main 小步追加提交，正常推送，回读远端 SHA，报告两个仓库状态和下一步。
