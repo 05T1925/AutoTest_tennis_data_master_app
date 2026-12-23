@@ -1,6 +1,47 @@
 # 公司与开源移动端自动化测试调研
 
-## 调研范围与可访问性
+## 从已有回归到可判定的双账号测试
+
+本次复核使用 AutoTest 709a7de 和产品 b6b157f。先处理消息失败时的诊断，再做 iOS 游客 AI 探索。首个新增网球业务选无视频练习记录，便于单独验证保存、回看和可见性。以下是设计与替身复核结果，设备实测以平台验收记录为准。
+
+### 现场发现与下一次修改位置
+
+| 观察 | 可能误判 | 修改和验收方式 |
+| --- | --- | --- |
+| [run_flow](../scripts/mobile_message_runner.py) 只检查退出码和 JUnit 文件存在。临时替身返回 0 并分别提供零例、截断 XML、含失败的报告，三次都被接受 | 报告损坏或拿错文件仍能进入下一阶段 | 单阶段核对真实 testcase、flow、状态和计数；补错误 flow、跳过与非零退出码。该实验针对 runner 的防护能力，未观察到真实 Maestro 返回矛盾报告 |
+| 复用 MessageRunnerTest.simulate_run 注入 a-send、b-receive 失败，均在最终 verifier 之前退出，只留下 run.json。替身本身不生成 Maestro 调试材料 | B 超时后无法区分服务端已写、未观测到写入、重复写入 | 发送可能发生后做一次有超时的只读核验，记录当时所见，保留原故障；B 就绪失败则零发送。复用 [adapter](../adapters/tennis_backend/mobile_message_fixture.py) |
+| [A 的 flow](../maestro/message/a-send.yaml) 等待正文与输入提示。产品 chat/[id].tsx 在请求前插入本地气泡、清空草稿，之后才完成请求 | A 端出现文字可能仍在发送或已失败 | 新鲜空会话中观察发送中结束、无重试提示，核对 B 的对端和完整正文、服务端唯一记录。后续以返回会话再读作独立检查 |
+| 后台前置检查中，自动回读上次清理只在 iOS 分支执行。两平台 result.json 成功时 fixture 仍在运行 | 前台通过与资源已清理被混用 | 复用 check-cleanup 并绑定前次 run、构建和数据库；独立复查，清理未证实时阻断后台 |
+| claim_devices 文件锁位于 checkout 内，只有消息入口调用。游客脚本、不同 checkout 和独立 MCP 都可能同时操作设备 | 另一执行器关闭弹窗、切页或修改会话 | 先验证串行交接，再把本机同一用户的共享锁用于受控入口。显式标记未接入锁的外部工具。按设备排序获取，部分失败时释放已获得的锁 |
+
+先扩展现有 run.json、阶段结果、result.json 和 cleanup.json。每次尝试单独保留，重跑关联原 run。单次执行的 UI、服务端事实、清理分别记账。无数据库证据记为未知，零条注明查询时点。有序记录每步开始、完成和错误，失败后只能追加诊断。记录统一后再考虑跨平台聚合报告。
+
+### 从已验证的实践提取实验
+
+| 参考材料的证据范围 | 转成网球 App 的实验 |
+| --- | --- |
+| 公司移动测试项目有双平台真机合成场景的正常导航、定位恢复、主动拒绝、业务反例和取消记录 | 复用同一组任务分别测正常导航、唯一目标变名、同名歧义、禁用、空树、遮罩、会话切换。正常路径零模型请求，拒绝路径零点击，恢复保留第一次失败。独立核对业务错误是否仍会使整轮失败 |
+| 公司 RN 项目有 iPhone 定位与应用状态读取实测，以及选择媒体未完成时连续点击、取消再试的组件用例 | 将快速点击与草稿状态留给可控的组件测试。设备只验证点击后系统选择器出现、取消回表单、再次选择成功。业务核验检查取消后无新增上传对象 |
+| 公司 QA 流程把结果归集与有样本的业务通过分开 | 预期阶段数、实际执行数、失败和跳过都入摘要。零用例、仅工具握手、仅报告生成，均不能放行 |
+| 开源即时通讯 App 让聊天列表先等目标会话同步，再对本次唯一正文做有界等待 | 保留现有 run_id，补 B 退回列表再进会话、历史仍为一条。重复显示与服务端重复分别定位。[Element X 同步等待](https://github.com/element-hq/element-x-android/blob/develop/.maestro/tests/assertions/assertRoomListSynced.yaml) · [文本消息](https://github.com/element-hq/element-x-android/blob/develop/.maestro/tests/roomList/timeline/messages/text.yaml) |
+| 开源社交 App 把平台启动、权限和残留系统弹窗收拢，登录后检查落点 | 复用当前平台入口，单独记录宿主引导与业务弹窗。只有识别出对应宿主的已知提示才处理。登录后再确认合成角色，退出后回到游客限制。[Bluesky 启动](https://github.com/bluesky-social/social-app/blob/main/__e2e__/setupApp.yml) · [登录](https://github.com/bluesky-social/social-app/blob/main/__e2e__/flows/login.yml) |
+
+### 业务场景顺序
+
+| 顺序 | 用户操作 | 可判定结果及反例 |
+| --- | --- | --- |
+| 现在可做 | iOS Expo Go 游客从创建进入日记，分别选择练习、比赛、课程 | 每个入口显示对应登录理由；点「先看看」回日记选项，取消后回原 tab。当前 flow 只检查三项存在，实际触发登录拦截的是发布动态。产品依据为 app/app/create.tsx 的 handleJournalAction |
+| 原生构建就绪 | 合成账号登录、重新打开、退出，再切换账号 | 重开后身份正确，退出后恢复游客限制；B 看不到 A 的私有草稿。检查 SecureStore 遗留会话，避免把重装当成退出 |
+| 两台同平台设备 | B 在空会话等候，A 发一次，B 收到，退出会话再进入 | 完整正文及会话匹配，服务端只一条。随后独立验证已读，B 打开会话推进读取位置，A 的最新出站消息显示已读。未读数另起 B 未打开会话的场景 |
+| 前台已清理 | B 退后台，A 发一次，B 恢复 | 后台时加独立状态观察，恢复后验证对端与正文。进程被回收时单列冷启动。另做 A 已写入但响应丢失的受控故障，核对同一 client_message_id 的恢复与唯一性 |
+| 首个网球业务 | A 选择「记录练习」与「仅自己」，无视频保存，点「查看详情」，回列表再打开 | app/app/create-activity.tsx 有独立无视频分支。核对详情与记录 ID、所有者、无视频关联。用 B 认证读取同一对象，按产品权限契约检查不可见；A 删除后再查，另验取消无新增 |
+| 媒体与社区 | 受控短片选择、取消、上传失败、重试、播放、删除 | app/app/create-post.tsx 当前要求短视频。先验取消和拒绝权限，再用合成短片。核对只关联一份媒体、播放进度实际推进、跨账号权限和临时文件清理 |
+| 课程与教练 | 教练建课、邀请学员、学员日历回看、教学笔记保存与撤销授权 | 用一名已加入和一名未加入的球员形成对照，分别检查课程详情、教练可见与全课可见范围。复用账号和关系夹具，按业务逐个扩展 |
+| 分析接入后 | 视频提交、排队、完成、失败重试、结果页返回 | 验证任务状态和路由归属，分析指标数值与模型质量由专项评测负责 |
+
+后续调研优先找可复核的实际运行记录。公司知识库恢复访问后，核对外部 Expo 项目能否使用专用模拟器、双端配对、隔离账号、本机回环 API、取消回收与原始 JUnit 导出。要求同一构建的成功和故障样例，再决定是否投入平台接入。当前项目先在本机复现这些契约。
+
+## 早期调研范围与可访问性
 
 已读取本机公司 GitLab checkout `kwai-mobile-mirror`，分支 `feat/run-failure-followups`，HEAD `60401be`；Android 客户端 checkout `android-client`，分支 `develop/DEV_14.11.40`，HEAD `ef4523f9`；iOS 客户端 checkout `ios-client`，分支 `develop/DEV_14.11.40`，HEAD `ea875126`。这些是本机实际可读的三个相关仓库，不能据此认定已检索公司全部权限仓库。Mobile Mirror 参考文档、规格、ADR 和测试夹具。Android/iOS 主站只用于盘点测试资产和内部文档入口，没有尝试构建或运行主站测试，也没有拷贝内部实现。
 
@@ -42,7 +83,7 @@ Mobile Mirror 把固定 YAML 回归、Agent 入口、设备控制和业务真值
 
 Mobile Mirror 使用 Appium/MirrorService、自有工作台、Agent 工具和证据存储。AutoTest 已选择 Maestro YAML，iOS 先用 Expo Go 验证页面交互，独立构建另验。迁移整套 Appium provider、Viewer、运行历史数据库、MCP 工具注册框架或双槽调度，会引入第二套设备 owner 和新的运维面。没有出现明确能力缺口前，不移植该实现。
 
-Mobile Mirror 的通用报告、证据 hash、套件 journal 和跨次对照也远超当前首个游客/Messages gate。当前只需要记录 Maestro 现有 JUnit/debug/screenshots、build/hash、设备代号、run_id、verifier 和 teardown 回读。若后续需要多人共享历史报告，再基于真实用法补不可变证据清单与脱敏流程。
+Mobile Mirror 的通用报告、证据 hash、套件 journal 和跨次对照也远超当前首个游客/Messages gate。当前只需要记录 Maestro 现有 JUnit/debug/screenshots、build/hash、设备代号、run_id、verifier 和 teardown 回读。先按上述失败实验补齐阶段结果和清理回读。
 
 Android/iOS 主站测试模块和 KStack/内部自动化接入文档不直接复用：主站有独立 applicationId、Gradle/Xcode 构建、内部测试依赖和访问规则。能转化为本项目设计检查项的是分层覆盖、开发测试构建身份、可注入合成数据、可验证的 runner 与结果报告；要确认具体做法，需读到 KStack 正文并核实其是否支持本项目账号、Expo build 和当前开发环境。不能从主站测试目录推断出 KStack API 或迁用权限。
 
@@ -55,7 +96,7 @@ Android/iOS 主站测试模块和 KStack/内部自动化接入文档不直接复
 5. 产品方先确定 Expo 正式 Android applicationId 或 iOS bundleIdentifier、构建配置或可核验来源的 debug build。Google 官方 SDK 包现已安装，但 system-image license 尚未由用户接受，不能创建 AVD。用户在交互终端审阅并决定条款后，再准备设备。先在 iOS Simulator 或 Android AVD 完成单设备游客 smoke，再做双设备消息。安装包的 build origin、内部身份、签名与 API origin 都要留下证据。
 6. AutoTest 回归与产品 App 测试可先做静态基线。产品消息静态检查的 async-storage 断言失败继续标为基线缺口，不扩成无关产品代码修改。
 
-## 下一阶段执行出口
+## 平台验收条件
 
 | 阶段 | 进入条件 | 通过证据 | 失败或阻塞时的状态 |
 | --- | --- | --- | --- |
@@ -66,7 +107,7 @@ Android/iOS 主站测试模块和 KStack/内部自动化接入文档不直接复
 | iOS Simulator 与构建 | 已创建专用 Simulator；产品来源可信的 build 可安装 | bundle ID、build 来源、iOS 版本/UDID、API origin、JUnit/截图 | bundle ID、Simulator 或 build 缺失时留在 iOS Gate 0 |
 | 游客固定流程 | 专用 iOS Simulator 或已装可信 APK 的单台专用 AVD | Maestro JUnit、步骤日志和实际截图 | 保留首个失败和产物，再决定有界复跑 |
 | Agent + Maestro PoC | 交互会话公开工具，宿主审批已生效，游客 smoke 通过 | Agent 真实调用 inspect/run、实际页面断言，退出后 CLI 能接管 | 若 MCP 审批不能在该会话交互完成则标未执行，不降级成 CLI 冒充 AI |
-| 双设备前台消息 | 同 APK 安装在 A/B、fixture health 正常 | 两端 UI 证据、A/B 身份、唯一 DB 记录、teardown 回读 | 发送结果不明时查询，不自动重发；隔离异常 fixture |
+| 双设备前台消息 | 同一平台的相同原生构建安装在 A/B、fixture health 正常 | 两端 UI 证据、A/B 身份、唯一 DB 记录、teardown 回读 | 发送结果不明时查询，不自动重发；隔离异常 fixture |
 | 后台恢复 | 前台 gate 与清理均通过 | 新 run_id 页面恢复、独立 DB 记录及新 fixture 清理 | 只按观测报告页面恢复，不推断 APNs/FCM 或未收集到的传输方式 |
 
 运行顺序、命令和产品交接问题以 [NEXT_PHASE_EXECUTION_PROMPT.md](../NEXT_PHASE_EXECUTION_PROMPT.md) 为执行入口。设备结果分别记录在 [iOS](IOS_VALIDATION.md) 和 [Android](ANDROID_VALIDATION.md)。
