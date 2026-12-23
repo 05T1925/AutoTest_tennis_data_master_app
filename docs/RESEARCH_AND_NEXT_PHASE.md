@@ -90,3 +90,5 @@ Apple XCUIElement 同时提供等待出现、消失及属性变化的接口。Ma
 - 公司 GitLab [Android 主站 README](https://git.corp.kuaishou.com/gif/android-client/-/blob/develop/DEV_14.11.40/README.md) 链接内部自动化测试接入资料，仓库可读 `ks-testing/` 原生测试模块；[iOS 主站 README](https://git.corp.kuaishou.com/ios/ios-client/-/blob/develop/DEV_14.11.40/README.md) 链接 iOS 自动化测试资料，可读 XCTest/KIF 相关测试目录。内部文档正文本轮未能访问。
 - 公开项目：Maestro、Appium、Appium MCP、Detox、React Native testing、Midscene，详见本节上方链接。
 - 公司 KStack 文档：链接要求公司 SSO；当前无可读取的正文，不列为已核验技术来源。
+
+Mobile Mirror 的可登记执行入口进一步确认了五个适合转化到 AutoTest 的约束。catalog revision 防止项目变化后继续使用旧流程，requestId 幂等防止宿主重试导致设备重复动作，设备 owner 防止两个执行器同时控制同一台设备，fresh observation 防止陈旧 nodeId 被重新解释，accepted 与最终 verdict 分离防止把受理当成通过。AutoTest 已有设备文件锁、失败不自动重发、独立 verifier 和 cleanup 回读，下一步把其余约束集中到 AI MCP 执行规范，不引入第二个设备 runner。

@@ -17,7 +17,7 @@
 - 点击 player-messages-tab 核对游客消息提示及去登录按钮。进入我的，核对登录后使用我的页和登录 / 注册按钮。没有输入手机号、获取验证码或提交登录。
 - 每轮保留 login、return、messages、profile 四张 PNG，实际位置为 debug 下的用例目录内 takeScreenshot/。截图中的登录页显示本轮回环 API 地址。未启动服务端，推荐流出现过 Network request failed，验收限定在游客导航和登录拦截。
 - 早期调试三次失败，先后遇到定位弹窗、预设拒绝后弹窗仍在、开发菜单拦截点击。最终入口按树识别定位弹窗，在宿主引导阶段显式点选默认推荐，再执行关注切换。已关闭 Metro 和模拟器，保留专用设备及已安装客户端供后续使用。
-- AutoTest 21 项单测和 10 个 YAML 语法检查通过。产品 TypeScript、网络配置 8 项、App Node 76 项通过。消息静态脚本 21/22，原有 message_send_resilience_static.py 的 async-storage 断言仍失败。
+- AutoTest 31 项单测和 11 个 YAML 语法检查通过。产品 TypeScript、网络配置 8 项、App Node 76 项通过。消息静态脚本 21/22，原有 message_send_resilience_static.py 的 async-storage 断言仍失败。
 
 ## 扩展游客场景与平台回归
 

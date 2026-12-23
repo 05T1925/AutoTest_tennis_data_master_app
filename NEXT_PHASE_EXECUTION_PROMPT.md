@@ -2,11 +2,11 @@
 
 你在 AutoTest main 继续工作，目标是让 Agent 在专用 iOS Simulator 上读页面、点控件、验证功能结果，再由固定 Maestro flow 独立回放。按 AGENTS.md 小步迭代，完成可执行项后以 05T1925 <188855832+05T1925@users.noreply.github.com> 作为 author 和 committer 提交并正常推送 main，核对远端 SHA。测试资产优先放在 AutoTest，保留已有工作区改动。产品 checkout 路径通过 APP_REPO 显式指定。
 
-先读 [iOS 实测及准备命令](docs/IOS_VALIDATION.md)、[研究记录](docs/RESEARCH_AND_NEXT_PHASE.md)、[AI 方案](docs/AI_TESTING_APPROACH.md)、README 和 PROJECT_ARCHITECTURE。核对两仓 HEAD、工作区、origin/main。产品兼容基线 b6b157f，AutoTest 取实际 HEAD。关注功能操作和权限，排除推荐内容准确率、画面美观与模型预测质量。
+先读 [iOS 实测及准备命令](docs/IOS_VALIDATION.md)、[研究记录](docs/RESEARCH_AND_NEXT_PHASE.md)、[AI 方案](docs/AI_TESTING_APPROACH.md)、[AI MCP 执行规范](docs/AI_MCP_RUNBOOK.md)、README 和 PROJECT_ARCHITECTURE。核对两仓 HEAD、工作区、origin/main。产品兼容基线 b6b157f，AutoTest 起点为 82561b8，开始后取实际 HEAD。关注功能操作和权限，排除推荐内容准确率、画面美观与模型预测质量。
 
 ## Gate 0 · 独立检查
 
-1. 运行 .venv/bin/python -m unittest discover -s tests -v、Python 编译、三个 Python 入口 --help、两份 Bash -n、node --check scripts/ios-target.cjs、git diff --check。用 JDK 17 和 Maestro 2.14.0 跑 check-syntax maestro/*.yaml maestro/message/*.yaml。现有 21 项单测、10 份 YAML，按实际数量报告。
+1. 运行 .venv/bin/python -m unittest discover -s tests -v、PYTHONPYCACHEPREFIX=/tmp/tennis-autotest-pycache .venv/bin/python -m py_compile scripts/*.py adapters/tennis_backend/*.py、三个 Python 入口 --help、两份 Bash -n、node --check scripts/ios-target.cjs、git diff --check。用 JDK 17 和 Maestro 2.14.0 跑 check-syntax maestro/*.yaml maestro/message/*.yaml。当前基线为 31 项单测、11 个 YAML，按实际数量报告。
 2. 产品基线有 76 项 App Node、8 项网络配置、TypeScript 检查。消息静态脚本 21/22，message_send_resilience_static.py 的 async-storage 字符串断言失败。变更相关路径时核实契约。
 3. API 探针旧 run_id=6825403a598b 只证明后端。若两仓相关代码无变化，沿用已有记录。当前 Agent 工具目录需现场重查。
 
@@ -20,7 +20,7 @@
 
 > 在已完成游客 smoke 的同一专用 iOS 模拟器上，打开本地网球项目。作为游客从推荐切到关注，进入登录页，再关闭。确认登录标题消失且游客提示、去登录按钮恢复。进入消息和我的，逐页确认登录门槛。只做导航，不输入账号、验证码或发送内容。
 
-1. 确认当前会话 Maestro MCP 的 list_devices、inspect_screen、take_screenshot 和 run 均可用，遵循宿主交互审批。CLI 结束后再交接同一台设备。当前会话缺工具或无法审批时，记录实际状态，继续固定回归和下一节适配。
+1. 按 AI MCP 执行规范确认当前会话 Maestro MCP 的 list_devices、inspect_screen、take_screenshot 和 run 均可用，遵循宿主交互审批。CLI 结束后再交接同一台设备。当前会话缺工具或无法审批时，记录实际状态，继续固定回归和下一节适配。
 2. list_devices 精确匹配目标。每个动作前先 inspect_screen，确认目标唯一且可用。树与遮罩可能冲突，必要时截图。一次只操作一个控件，转场后重新读树并验证目标页面。树空、多个候选或意外弹窗时保留现场；最多重新观察两次，不盲点坐标。
 3. 私有记录包含步骤、前后观察、选择器来源、设备别名、耗时、动作及断言。结束会话释放设备，再用同一 CLI 入口回放。分别记录 Agent 与 CLI 结果、重试数和差异。无 MCP 时可做 AI 阅读 CLI 页面树的辅助分析，标明执行工具。
 

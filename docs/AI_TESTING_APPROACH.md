@@ -8,7 +8,7 @@
 
 ## AI 如何操作 App
 
-计划使用现有开发窗口中的 AI Agent，通过 Maestro CLI 自带 MCP 优先连接专用 iOS Simulator，Android AVD 条件满足后沿用同一任务。Agent 接收自然语言目标，调用 inspect_screen 读取最新无障碍页面树，结合 take_screenshot 查看界面，再通过 run 执行有界点击、输入、滚动、等待和断言。Maestro 2.14.0 源码中的 InspectScreenTool 和 RunTool 明确提供这些工具，run 支持内联 YAML 或仓库 flow 文件，并要求 device_id。是否能在本项目设备上稳定执行仍需实际验证。[Maestro MCP 源码](https://github.com/mobile-dev-inc/Maestro/tree/cli-2.14.0/maestro-cli/src/main/java/maestro/cli/mcp)
+计划使用现有开发窗口中的 AI Agent，通过 Maestro CLI 自带 MCP 优先连接专用 iOS Simulator，Android AVD 条件满足后沿用同一任务。Agent 接收自然语言目标，调用 inspect_screen 读取最新无障碍页面树，结合 take_screenshot 查看界面，再通过 run 执行有界点击、输入、滚动、等待和断言。每次动作都遵循 fresh observation，工具不可见、设备未登记或审批不可用时不执行设备写操作。[AI MCP 执行规范](AI_MCP_RUNBOOK.md)记录 requestId、设备 owner、证据和 CLI 对照边界。[Maestro MCP 源码](https://github.com/mobile-dev-inc/Maestro/tree/cli-2.14.0/maestro-cli/src/main/java/maestro/cli/mcp)
 
 Agent 在探索时从最新页面树取文案和控件 ID，每次变更页面后重新观察。成功操作路径沉淀为 AutoTest 中可审阅的 YAML，后续日常回归调用固定 flow。定位失败需要保留原失败结果，Agent 提出的修复先作为代码改动审查，再以新 run 验证。消息发送等写操作失败后先查询结果和本地尝试记录，避免自动重发。
 

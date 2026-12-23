@@ -11,6 +11,7 @@
 | adapters/tennis_backend/ | 开发模式夹具、只读核验与跨仓 API 探针，导入产品 API 和 PostgreSQL helper |
 | tests/ | 使用合成输入与 subprocess 替身的运行器回归检查 |
 | docs/AI_TESTING_APPROACH.md | AI 操作、回归和核验方案及来源 |
+| docs/AI_MCP_RUNBOOK.md | AI MCP 设备操作的门禁、证据和交接规范 |
 | docs/IOS_VALIDATION.md | iOS Simulator 实测、Expo Go 复跑和独立构建入口 |
 | docs/ANDROID_VALIDATION.md | Android 准备命令与设备 PoC 接续步骤 |
 | artifacts/ | 被 Git 忽略的私有日志、JUnit、截图和结果 |

@@ -143,7 +143,7 @@ AI 不单独判定通过/失败，也不在共享服务器上自行探索并执�
 
 ### 下一阶段执行入口
 
-产品 b6b157f 中的七个 flow、两个运行器和测试 fixture 入口已迁入 AutoTest，以本仓库为后续维护入口。本地 PostgreSQL/API 验证来自产品阶段，本轮迁移检查覆盖外部路径与编排，真实 Android 游客 smoke 和双端 UI 尚未执行。下一阶段先复核跨仓 fixture 与可信构建，再执行游客 smoke、Agent + Maestro MCP 探索 PoC、前台消息和后台恢复。执行细节见 NEXT_PHASE_EXECUTION_PROMPT.md。
+产品 b6b157f 中的 flow、两个运行器和测试 fixture 入口已迁入 AutoTest，以本仓库为后续维护入口。本地 PostgreSQL/API 验证来自产品阶段，iOS Expo Go 游客流程已实际覆盖关注、登录、消息、我的和创建菜单，原生 iOS/Android 构建及双端 UI 尚未执行。下一阶段先完成 Agent + Maestro MCP 探索 PoC，再复核跨仓 fixture 与可信构建，执行前台消息和后台恢复。执行细节见 NEXT_PHASE_EXECUTION_PROMPT.md。
 
 ## 10. 首轮交付验收
 
