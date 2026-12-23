@@ -141,8 +141,8 @@ shared/ 不是新的业务后端，也不是可以自由复制类型的占位目
 | 测试位置 | 当前内容 | 适合新增的测试 |
 | --- | --- | --- |
 | app/tests/ | Node 逻辑、Router 结构、静态契约、Expo Web 浏览器流程 | 状态机、UI 组件行为、导航和平台无关逻辑 |
-| AutoTest 的 maestro/、scripts/、tests/ | Android 与 iOS Maestro flow、游客及双设备运行器、运行器回归检查 | 新增场景和设备编排优先在 AutoTest 开发，通过 --app-repo 连接产品 checkout |
-| AutoTest 的 adapters/tennis_backend/ | 开发模式双账号 fixture 与只读核验，导入产品 API 和 PostgreSQL helper | 本地夹具生命周期与产品版本适配 |
+| AutoTest 的 maestro/、scripts/、tests/ | Android/iOS Maestro flow、游客及双设备 runner、原生构建身份 gate、统一 run manifest、cleanup finalizer、合成媒体与回归检查 | 新增场景和设备编排优先在 AutoTest 开发，通过 --app-repo 连接产品 checkout |
+| AutoTest 的 adapters/tennis_backend/ | 开发模式双账号 fixture、只读核验、平台 API probe 与脱敏生命周期日志，导入产品 API 和 PostgreSQL helper | 本地夹具生命周期与产品版本适配 |
 | 产品 backend/tests/ | FastAPI、PostgreSQL 隔离 helper、迁移、权限和性能 smoke | 业务/API 回归与共享 PostgreSQL helper 继续归产品仓库 |
 | 产品 .maestro/ 与 mobile_message_fixture.py | b6b157f 中的旧测试资产暂留为迁移快照 | 后续测试开发使用 AutoTest，产品集成成熟后再统一处理旧副本 |
 | web/tests/ | Playwright mocked/live backend 流程与测试媒体 | Web 分析与上传恢复，不用于证明原生 App |

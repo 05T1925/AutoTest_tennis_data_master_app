@@ -3,7 +3,6 @@
 import argparse
 from contextlib import ExitStack, contextmanager
 import fcntl
-import hashlib
 import http.client
 import json
 import os
@@ -13,14 +12,18 @@ import re
 import stat
 import subprocess
 import sys
-from uuid import UUID
+from uuid import UUID, uuid4
 
 
 ROOT = Path(__file__).resolve().parents[1]
 FLOWS = ROOT / "maestro" / "message"
 FIXTURE = ROOT / "adapters" / "tennis_backend" / "mobile_message_fixture.py"
 sys.path.insert(0, str(FIXTURE.parent))
+sys.path.insert(0, str(ROOT / "scripts"))
+from artifact_hash import sha256_path  # noqa: E402
+from build_manifest import android_artifact_manifest, BuildIdentityError  # noqa: E402
 from local_network import HOST, NetworkError, matching_network  # noqa: E402
+from run_manifest import add_evidence, create_run_manifest, write_manifest  # noqa: E402
 
 
 class RunError(Exception):
@@ -44,6 +47,8 @@ def read_fixture(path):
     require(re.fullmatch(r"[0-9a-f]{12}", run_id) and data["schema"] == f"test_mobile_{run_id}",
             "The fixture run and schema do not match.")
     require(re.fullmatch(r"[0-9]{6}", data["code"]), "Invalid fixture login code.")
+    require(isinstance(data.get("fixture_log"), str) and Path(data["fixture_log"]).is_absolute(),
+            "The fixture must include its private AutoTest lifecycle evidence path.")
     for role in ("A", "B"):
         account = data["accounts"][role]
         require(re.fullmatch(r"120255501[0-9]{2}", account["phone"])
@@ -144,21 +149,11 @@ def bundle_build(container, app_id):
             "Expected the confirmed product Simulator bundle with both version fields.")
     require((container / "main.jsbundle").is_file(),
             "Use a self-contained iOS Simulator build with an embedded main.jsbundle.")
-    digest = hashlib.sha256()
-    for path in sorted(container.rglob("*")):
-        relative = os.fsencode(path.relative_to(container).as_posix())
-        if path.is_symlink():
-            value = b"link:" + os.fsencode(os.readlink(path))
-        elif path.is_file():
-            with path.open("rb") as stream:
-                value = b"file:" + hashlib.file_digest(stream, "sha256").digest()
-        elif path.is_dir():
-            value = b"dir:"
-        else:
-            raise RunError("Unexpected special file in Simulator app bundle.")
-        for part in (relative, value):
-            digest.update(len(part).to_bytes(8, "big") + part)
-    return {"version": version, "build": build, "app_sha256": digest.hexdigest()}
+    try:
+        digest = sha256_path(container)
+    except (OSError, ValueError):
+        raise RunError("Could not hash the installed Simulator app contents.") from None
+    return {"version": version, "build": build, "app_sha256": digest}
 
 
 def ios_device_build(udid, app_id, devices):
@@ -184,10 +179,18 @@ def matched_builds(args, platform, serials, app_id):
                 "A and B must use the same iOS runtime and match the supplied Simulator .app.")
         build_id = reference["app_sha256"]
     else:
+        try:
+            reference = android_artifact_manifest(args.build_apk.expanduser().resolve(), app_id)
+        except BuildIdentityError as error:
+            raise RunError(str(error)) from None
         builds = {role: device_build(serial, app_id) for role, serial in serials.items()}
         require(builds["A"]["apk_sha256"] == builds["B"]["apk_sha256"],
                 "A and B must have byte-identical installed APKs.")
-        build_id = hashlib.sha256(json.dumps(builds["A"]["apk_sha256"], sort_keys=True).encode()).hexdigest()
+        require(builds["A"]["android"] == builds["B"]["android"],
+                "A and B must use the same Android runtime.")
+        require(builds["A"]["apk_sha256"] == {"base.apk": reference["artifact_sha256"]},
+                "Both installed Android builds must match the supplied trusted APK SHA-256.")
+        build_id = reference["artifact_sha256"]
     return build_id, {role: {"serial_alias": role, "device_id": serials[role], **build}
                       for role, build in builds.items()}
 
@@ -220,6 +223,28 @@ def run_flow(artifacts, stage, serial, env):
             f"{stage} did not pass with a JUnit report. See its private artifacts.")
 
 
+def snapshot_fixture_log(fixture, artifacts, manifest):
+    source_value = fixture.get("fixture_log")
+    if not source_value:
+        return
+    source = Path(source_value)
+    expected = ROOT / "artifacts/backend/fixture-lifecycle" / fixture["run_id"] / "fixture.log"
+    require(source.is_absolute() and source == expected,
+            "Fixture lifecycle log must be the private AutoTest record for this run_id.")
+    with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size <= 65536,
+                "Fixture lifecycle evidence must be private, regular and bounded.")
+        contents = stream.read()
+    target = artifacts / "fixture.log"
+    temporary = artifacts / ".fixture.log.tmp"
+    temporary.write_bytes(contents)
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, target)
+    manifest.setdefault("evidence", {})["fixture_log"] = "fixture.log"
+
+
 def require_empty_fixture(args, env):
     result = subprocess.run(
         [sys.executable, str(FIXTURE), "--app-repo", str(args.app_repo), "verify", str(args.fixture)],
@@ -232,7 +257,11 @@ def require_empty_fixture(args, env):
 def foreground_gate(path, run_id):
     with (path / "result.json").open(encoding="utf-8") as stream:
         result = json.load(stream)
-    require(result.get("gate") == "foreground" and result.get("passed") is True
+    with (path / "manifest.json").open(encoding="utf-8") as stream:
+        manifest = json.load(stream)
+    require(result.get("gate") == "foreground" and result.get("verified") is True
+            and manifest.get("status") == "passed"
+            and manifest.get("fixture", {}).get("run_id") == result.get("run_id")
             and re.fullmatch(r"[0-9a-f]{12}", result.get("run_id", ""))
             and result["run_id"] != run_id,
             "The background gate requires a successful, separate foreground fixture run.")
@@ -290,45 +319,82 @@ def run_locked(args, env, fixture, fixture_dir, serials, app_id, origin, platfor
         artifacts.mkdir(mode=0o700)
     except FileExistsError:
         raise RunError("This fixture run was already attempted. Start a fresh fixture.") from None
-    (artifacts / "run.json").write_text(json.dumps({
-        "run_id": run_id, "schema": fixture["schema"], "database": fixture["database"], "app_id": app_id,
-        "platform": platform, "api_origin": origin, "fixture_dir": str(fixture_dir),
-        "build_id": build_id, "devices": builds,
-        "product_head": capture(["git", "rev-parse", "HEAD"], cwd=args.app_repo),
-        "autotest_head": capture(["git", "rev-parse", "HEAD"]),
-    }, indent=2) + "\n", encoding="utf-8")
-    print(f"Private artifacts: {artifacts}", flush=True)
-    stages = [("B", "b-ready", "A")]
-    if background:
-        stages.append(("B", "b-background", "A"))
-    stages.append(("A", "a-send", "B"))
-    stages.append(("B", "b-restore" if background else "b-receive", "A"))
-    for role, stage, peer in stages:
-        needs_login = stage in {"b-ready", "a-send"}
-        run_flow(artifacts, stage, serials[role], dict(
-            env, MAESTRO_APP_ID=app_id, MAESTRO_FIXTURE_PEER=fixture["accounts"][peer]["nickname"],
-            MAESTRO_FIXTURE_PHONE=fixture["accounts"][role]["phone"] if needs_login else "",
-            MAESTRO_FIXTURE_CODE=fixture["code"] if needs_login else "",
-            MAESTRO_FIXTURE_MESSAGE=f"mobile-e2e-{run_id}",
-        ))
+    product_head = capture(["git", "rev-parse", "HEAD"], cwd=args.app_repo)
+    autotest_head = capture(["git", "rev-parse", "HEAD"])
+    manifest = create_run_manifest(
+        request_id=str(uuid4()), run_id=run_id, platform=platform,
+        task="two-account-message-background" if background else "two-account-message-foreground",
+        app_id=app_id, api_origin=origin, product_commit=product_head,
+        autotest_commit=autotest_head, build_id=build_id,
+        build_source=args.build_source,
+        fixture={"run_id": run_id, "schema": fixture["schema"],
+                 "database": fixture["database"], "fixture_dir": str(fixture_dir)},
+        devices=builds, flow_revision=autotest_head,
+        owner=os.environ.get("AUTOTEST_DEVICE_OWNER", "local-message-runner"),
+    )
+    manifest_path = artifacts / "manifest.json"
+    manifest["status"] = "running"
+    snapshot_fixture_log(fixture, artifacts, manifest)
+    write_manifest(manifest_path, manifest)
+    # Keep the historical filename for existing consumers while using one schema.
+    write_manifest(artifacts / "run.json", manifest)
+    try:
+        print(f"Private artifacts: {artifacts}", flush=True)
+        stages = [("B", "b-ready", "A")]
+        if background:
+            stages.append(("B", "b-background", "A"))
+        stages.append(("A", "a-send", "B"))
+        stages.append(("B", "b-restore" if background else "b-receive", "A"))
+        for role, stage, peer in stages:
+            needs_login = stage in {"b-ready", "a-send"}
+            run_flow(artifacts, stage, serials[role], dict(
+                env, MAESTRO_APP_ID=app_id, MAESTRO_FIXTURE_PEER=fixture["accounts"][peer]["nickname"],
+                MAESTRO_FIXTURE_PHONE=fixture["accounts"][role]["phone"] if needs_login else "",
+                MAESTRO_FIXTURE_CODE=fixture["code"] if needs_login else "",
+                MAESTRO_FIXTURE_MESSAGE=f"mobile-e2e-{run_id}",
+            ))
+            add_evidence(manifest, "junit", f"{stage}/junit.xml")
+            add_evidence(manifest, "screenshots", f"{stage}/screenshots")
+            add_evidence(manifest, "page_trees", f"{stage}/debug/screen-hierarchy")
+            snapshot_fixture_log(fixture, artifacts, manifest)
+            write_manifest(manifest_path, manifest)
+            write_manifest(artifacts / "run.json", manifest)
 
-    print("Running read-only database verification", flush=True)
-    with (artifacts / "verify.log").open("w+", encoding="utf-8") as verify_log:
-        result = subprocess.run([sys.executable, str(FIXTURE), "--app-repo", str(args.app_repo),
-                                 "verify", str(args.fixture)], cwd=ROOT, env=env, stdout=verify_log,
-                                stderr=subprocess.STDOUT, timeout=30)
-        require(result.returncode == 0, "Read-only verification failed. See verify.log.")
-        verify_log.seek(0)
-        receipt = json.load(verify_log)
-    prefix = f"app-{fixture['accounts']['A']['user_id']}-{fixture['conversation_id']}-"
-    require(receipt["client_message_id"].startswith(prefix),
-            "The client message ID does not match the current App convention. Inspect UI evidence separately.")
-    gate = "background" if background else "foreground"
-    (artifacts / "result.json").write_text(json.dumps({
-        "run_id": run_id, "gate": gate, "passed": True,
-        "message_id": receipt["message_id"],
-    }) + "\n", encoding="utf-8")
-    print(f"{gate.title()} UI stages and read-only verification passed. Stop the fixture and confirm teardown.")
+        print("Running read-only database verification", flush=True)
+        with (artifacts / "verify.log").open("w+", encoding="utf-8") as verify_log:
+            result = subprocess.run([sys.executable, str(FIXTURE), "--app-repo", str(args.app_repo),
+                                     "verify", str(args.fixture)], cwd=ROOT, env=env, stdout=verify_log,
+                                    stderr=subprocess.STDOUT, timeout=30)
+            require(result.returncode == 0, "Read-only verification failed. See verify.log.")
+            verify_log.seek(0)
+            receipt = json.load(verify_log)
+        prefix = f"app-{fixture['accounts']['A']['user_id']}-{fixture['conversation_id']}-"
+        require(receipt["client_message_id"].startswith(prefix),
+                "The client message ID does not match the current App convention. Inspect UI evidence separately.")
+        gate = "background" if background else "foreground"
+        # Cleanup runs after the fixture process exits. The final status stays
+        # verified until finalize_run.py consumes the independent cleanup receipt.
+        manifest["status"] = "verified"
+        manifest["evidence"]["verify"] = "verify.log"
+        snapshot_fixture_log(fixture, artifacts, manifest)
+        write_manifest(manifest_path, manifest)
+        write_manifest(artifacts / "run.json", manifest)
+        (artifacts / "result.json").write_text(json.dumps({
+            "run_id": run_id, "gate": gate, "verified": True,
+            "message_id": receipt["message_id"],
+        }) + "\n", encoding="utf-8")
+        print(f"{gate.title()} UI stages and read-only verification passed. Stop the fixture and confirm teardown.")
+    except BaseException as error:
+        manifest["status"] = "inconclusive" if isinstance(
+            error, (KeyboardInterrupt, TimeoutError, subprocess.TimeoutExpired)
+        ) else "failed"
+        manifest["failure"] = {"type": type(error).__name__}
+        if isinstance(error, RunError):
+            manifest["failure"]["reason"] = str(error)
+        snapshot_fixture_log(fixture, artifacts, manifest)
+        write_manifest(manifest_path, manifest)
+        write_manifest(artifacts / "run.json", manifest)
+        raise
 
 
 def main(platform):
@@ -344,6 +410,11 @@ def main(platform):
     if platform == "ios":
         parser.add_argument("--build-app", type=Path, required=True,
                             help="Confirmed self-contained Simulator .app built for the local API")
+    else:
+        parser.add_argument("--build-apk", type=Path, required=True,
+                            help="Confirmed debug APK whose identity and SHA-256 match both installed devices")
+    parser.add_argument("--build-source", required=True,
+                        help="Verified product build provenance: CI URL or exact local build command")
     try:
         os.umask(0o077)
         args = parser.parse_args()

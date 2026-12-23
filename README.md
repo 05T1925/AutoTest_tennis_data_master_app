@@ -12,6 +12,11 @@
 | tests/ | 使用合成输入与 subprocess 替身的运行器回归检查 |
 | docs/AI_TESTING_APPROACH.md | AI 操作、回归和核验方案及来源 |
 | docs/AI_MCP_RUNBOOK.md | AI MCP 设备操作的门禁、证据和交接规范 |
+| docs/PRODUCT_BUILD_HANDOFF.md | 产品原生身份、构建摘要和交接清单 |
+| docs/FIXTURE_CONTRACTS.md | 账号、业务对象、媒体、verifier 和 cleanup 接口设计 |
+| docs/P0_BUSINESS_CLOSURES.md | 首批 P0 用户业务闭环和正反例准入顺序 |
+| docs/ACCESSIBILITY_AUDIT.md | 产品稳定 accessibilityLabel/testID 缺口审查 |
+| fixtures/media/ | 固定合成 PNG/MP4、生成器、解码校验器和 SHA-256 清单 |
 | docs/IOS_VALIDATION.md | iOS Simulator 实测、Expo Go 复跑和独立构建入口 |
 | docs/ANDROID_VALIDATION.md | Android 准备命令与设备 PoC 接续步骤 |
 | artifacts/ | 被 Git 忽略的私有日志、JUnit、截图和结果 |
@@ -39,6 +44,21 @@ npm ci --prefix "$APP_REPO/app"
 Maestro 从官方 2.14.0 release 下载并核对 checksums_sha256.txt，将 bin 加入 PATH。按 Android 官方文档安装 SDK/Emulator，创建两台专用 AVD，建议命名 tennis-maestro-a 和 tennis-maestro-b。Apple Silicon 使用 arm64-v8a 镜像，Intel 使用 x86_64。启动后记录 adb devices -l 中各自的 serial。
 
 现阶段 App 原生 package 尚未确认。设备构建需取得已确认的 Android applicationId 和可信 debug build 配置。可以独立准备工具。Expo 构建出现包名输入提示时先取消并确认身份。
+
+在任何设备控制前生成身份门禁收据。命令在缺少原生 ID 或 artifact 时返回非零，并写出产品交接清单；它不会猜测包名或创建构建。iOS 和 Android 使用不同临时网络文件：
+
+~~~bash
+export IOS_NETWORK_CONFIG=/absolute/path/to/private/ios-network.json
+export ANDROID_NETWORK_CONFIG=/absolute/path/to/private/android-network.json
+python scripts/build_manifest.py check --app-repo "$APP_REPO" --platform ios \
+  --network-config "$IOS_NETWORK_CONFIG" \
+  --output artifacts/builds/ios-handoff.json
+python scripts/build_manifest.py check --app-repo "$APP_REPO" --platform android \
+  --network-config "$ANDROID_NETWORK_CONFIG" \
+  --output artifacts/builds/android-handoff.json
+~~~
+
+取得可信 .app 或 APK 后，使用 scripts/build_manifest.py create 记录产品 commit、bundle/package、版本、构建号、API origin、runtime 和 SHA-256。双设备 runner 的 manifest.json 记录同一个构建摘要，不能只比较显示版本。iOS 用 iOS loopback 配置，Android 用 Android emulator origin 配置；两份不可共用一个 API origin。消息 runner 的 build-source 必须是安全 provenance 标签，例如 ci:tennis-app/job-123 或 local:product-build@b6b157f，不传带 token、query、密码或空格的私有 URL/命令行。
 
 ## Android 网络与本地构建
 
@@ -115,16 +135,17 @@ TENNIS_API_ENV=development python adapters/tennis_backend/probe_message_api.py -
 TENNIS_API_ENV=development python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" serve --platform android
 ~~~
 
-夹具创建本轮 test_mobile_* schema、合成 A/B、消息关系和空会话，仅绑定 127.0.0.1。确认 health 为 development/database=ok，把输出的 fixture.json 路径设为 FIXTURE_FILE。文件包含合成账号与验证码，请勿打印内容。
+夹具创建本轮 test_mobile_* schema、合成 A/B、消息关系和空会话，仅绑定 127.0.0.1。确认 health 为 development/database=ok，把输出的 fixture.json 路径设为 FIXTURE_FILE。凭据 JSON 只在临时目录内；脱敏的 lifecycle fixture.log 在 AutoTest/artifacts/backend/fixture-lifecycle/<run_id>/ 中保留并由 runner 快照到本轮消息 artifacts，请勿复制或打印凭据内容。
 
 另一个终端运行双设备测试，产物保存在 AutoTest 的 artifacts/maestro/。
 
 ~~~bash
 python scripts/run-android-message.py --app-repo "$APP_REPO" "$FIXTURE_FILE" \
-  --a "$ANDROID_SERIAL_A" --b "$ANDROID_SERIAL_B"
+  --a "$ANDROID_SERIAL_A" --b "$ANDROID_SERIAL_B" --build-apk "$ANDROID_DEBUG_APK" \
+  --build-source "$ANDROID_BUILD_SOURCE"
 ~~~
 
-运行器检查两端 APK 哈希、API 配置和环境健康，依次执行 B 就绪、A 发送、B 接收，然后只读核验数据库。失败保留私有产物，同一 run_id 禁止自动重发。独立核验命令如下，需同一 fixture 与私有 DSN。
+运行器校验提供的 APK 身份和 SHA-256，并要求两端已安装 base.apk 与该可信 APK 完全一致；再检查 API 配置和环境健康，依次执行 B 就绪、A 发送、B 接收，然后只读核验数据库。失败保留私有产物，同一 run_id 禁止自动重发。独立核验命令如下，需同一 fixture 与私有 DSN。
 
 ~~~bash
 python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" verify "$FIXTURE_FILE"
@@ -134,7 +155,8 @@ python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" 
 
 ~~~bash
 python scripts/run-android-message.py --app-repo "$APP_REPO" "$FIXTURE_FILE" \
-  --a "$ANDROID_SERIAL_A" --b "$ANDROID_SERIAL_B" --background \
+  --a "$ANDROID_SERIAL_A" --b "$ANDROID_SERIAL_B" --build-apk "$ANDROID_DEBUG_APK" \
+  --build-source "$ANDROID_BUILD_SOURCE" --background \
   --foreground-evidence "$FOREGROUND_EVIDENCE"
 ~~~
 
@@ -142,8 +164,14 @@ result.json 表示 UI 与数据库检查结果。用 Ctrl+C 或 SIGTERM 结束�
 
 ~~~bash
 python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" \
-  check-cleanup "$RUN_ID" --tmp-root "$FIXTURE_TMP_ROOT" > "$RUN_ARTIFACTS/cleanup.json"
+  check-cleanup "$RUN_ID" --tmp-root "$FIXTURE_TMP_ROOT" --output "$RUN_ARTIFACTS/cleanup.json"
 ~~~
+
+runner 的 manifest.json 和兼容文件 run.json 在发送前先保存 request_id、设备、构建和 fixture 身份。UI 与只读 verifier 完成后状态为 verified；只有 cleanup receipt 同时确认本轮 schema 和 fixture 目录不存在，才能写成 passed：
+
+    python scripts/finalize_run.py "$RUN_ARTIFACTS/manifest.json" "$RUN_ARTIFACTS/cleanup.json"
+
+清理失败、证据缺失或 UI 结果未知时保留 failed/inconclusive 和原始材料，不生成 passed。
 
 Android 的默认平台保持兼容；iOS 必须显式选择 ios。两端都要求专用数据库、后端 bind 127.0.0.1、同平台的产品及 App 配置。Android 模拟器的 API origin 使用 10.0.2.2，iOS 模拟器使用 127.0.0.1。强制退出时仅处理本轮登记的 schema 与目录。
 

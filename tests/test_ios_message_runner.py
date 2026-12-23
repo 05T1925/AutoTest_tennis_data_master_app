@@ -32,6 +32,7 @@ class IosMessageRunnerTest(unittest.TestCase):
             "database": "tennis_mobile_e2e_test", "code": "000000",
             "conversation_id": "test-conversation", "platform": "ios",
             "api_origin": "http://127.0.0.1:18080",
+            "fixture_log": str(self.root / "tennis-mobile-012345abcdef-private/fixture.log"),
             "accounts": {
                 "A": {"phone": "12025550100", "nickname": "Mobile A 012345abcdef", "user_id": "user-a"},
                 "B": {"phone": "12025550101", "nickname": "Mobile B 012345abcdef", "user_id": "user-b"},
@@ -124,7 +125,7 @@ class IosMessageRunnerTest(unittest.TestCase):
                 runner.matched_builds(args, "ios", ids, app_id)
 
     def test_cleanup_checks_only_the_requested_run(self):
-        from mobile_message_fixture import FixtureError, check_cleanup
+        from mobile_message_fixture import FixtureError, check_cleanup, write_private_json
 
         (self.root / "tennis-mobile-aaaaaaaaaaaa-private").mkdir()
         with patch("mobile_message_fixture.check_namespace") as check:
@@ -135,11 +136,27 @@ class IosMessageRunnerTest(unittest.TestCase):
             with self.assertRaisesRegex(FixtureError, "temporary directory"):
                 check_cleanup("private", "local", self.fixture["run_id"], self.root)
 
+    def test_cleanup_receipt_writer_uses_private_mode_and_refuses_symlinks(self):
+        from mobile_message_fixture import FixtureError, write_private_json
+
+        target = self.root / "cleanup.json"
+        write_private_json(target, {"run_id": self.fixture["run_id"], "schema_absent": True})
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        preserved = self.root / "preserved.json"
+        preserved.write_text("keep")
+        link = self.root / "receipt-link.json"
+        link.symlink_to(preserved)
+        with self.assertRaisesRegex(FixtureError, "symlinked"):
+            write_private_json(link, {"run_id": self.fixture["run_id"]})
+        self.assertEqual(preserved.read_text(), "keep")
+
     def test_foreground_evidence_must_be_separate(self):
         evidence = self.root / "foreground"
         evidence.mkdir()
         (evidence / "result.json").write_text(json.dumps({"gate": "foreground", "passed": True,
                                                                 "run_id": self.fixture["run_id"]}))
+        (evidence / "manifest.json").write_text(json.dumps({"status": "failed",
+            "fixture": {"run_id": self.fixture["run_id"]}}))
         with self.assertRaises(runner.RunError):
             runner.foreground_gate(evidence, self.fixture["run_id"])
 

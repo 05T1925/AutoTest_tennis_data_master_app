@@ -117,7 +117,18 @@ TENNIS_API_ENV=development python adapters/tennis_backend/mobile_message_fixture
 xcrun simctl install "$IOS_UDID_A" "$IOS_BUILD_APP"
 xcrun simctl install "$IOS_UDID_B" "$IOS_BUILD_APP"
 python scripts/run-ios-message.py --app-repo "$APP_REPO" "$FIXTURE_FILE" \
-  --a "$IOS_UDID_A" --b "$IOS_UDID_B" --build-app "$IOS_BUILD_APP"
+  --a "$IOS_UDID_A" --b "$IOS_UDID_B" --build-app "$IOS_BUILD_APP" --build-source "$IOS_BUILD_SOURCE"
 ~~~
 
-运行器复用 B 就绪、A 发送一次、B 接收和独立只读 verifier。在本 checkout 内锁定 A/B，外部 MCP、CLI 或人工操作仍须停止。失败保留本轮收据、Maestro 日志和已有截图；用新 fixture 才能开始下一次。终止 fixture 后按照 README 执行 check-cleanup，将两项回读另存。只有前台通过、清理确认且使用相同 build 时，才以新 fixture 附加 --background --foreground-evidence "$RUN_ARTIFACTS"；运行器会复查前台清理。后台目前只验功能恢复，不推断进程保留、传输方式或系统推送。
+运行器复用 B 就绪、A 发送一次、B 接收和独立只读 verifier。在本 checkout 内锁定 A/B，外部 MCP、CLI 或人工操作仍须停止。失败保留本轮收据、Maestro 日志和已有截图；用新 fixture 才能开始下一次。终止 fixture 后按照 README 执行 check-cleanup，将两项回读另存为 mode 0600 receipt。只有前台通过、清理确认且使用相同 build 时，才以新 fixture 附加 --background --foreground-evidence "$RUN_ARTIFACTS"；运行器会复查前台清理。后台目前只验功能恢复，不推断进程保留、传输方式或系统推送。
+
+
+## 2026-12-23 构建身份与 Agent gate 复核
+
+产品 HEAD 为 b6b157f315fba9dbb9f25f39eff4bc38b9d913cd，expo SDK 54.0.0、版本 1.0.0。Expo public config 未提供 ios.bundleIdentifier 或 android.package。当前产品树无 .app、APK、AAB、eas.json 或原生项目目录。门禁清单产物位于 AutoTest 私有 /private/tmp/tennis-autotest-build-gate-20261223/ios-handoff.json 与 android-handoff.json，两份均为 blocked；App ID 没有猜测。
+
+当前交互 Agent 工具目录再次检查没有 Maestro 的 list_devices、inspect_screen、take_screenshot、run。因此 Agent PoC 未执行、设备调用数为 0、request_id/observation transcript 未产生。上一个真实固定 CLI 回归仍在 AutoTest artifacts/maestro/ios-guest-expo-go.WwqcRm/junit.xml：Tennis-AutoTest-Guest / iPhone 17 / iOS 27.0 / Expo Go SDK 54，1/1 flow、0 failures、80.124 秒。该结果只代表 Maestro CLI。
+
+另外完成固定小型媒体：fixtures/media/synthetic-tennis-court.png（320×240）和 synthetic-tennis-rally.mp4（320×240 H.264、12fps、2秒、无音轨、不到 8 KB）。本项目 Swift/CoreGraphics/AVFoundation 生成，无外部素材；SHA-256 见 fixtures/media/manifest.sha256，AVFoundation reader 实际解码 24 帧通过。没有把它们接到产品视频 E2E，因构建和账号/UI gate 仍缺失。
+
+本轮 AutoTest 50 项单测通过；跨仓 iOS / Android fixture API probe 与 cleanup 也真实通过，详情和生命周期日志在 artifacts/backend/message-probe-ju5ys5kq/、message-probe-hc1k2efb/ 和 artifacts/backend/fixture-lifecycle/<run_id>/fixture.log。双账号设备 gate 未运行。

@@ -4,7 +4,7 @@
 
 目标是让 AI 根据自然语言任务读取真实 App 页面、操作控件、检查页面状态，并用独立业务查询核验重要操作。消息案例为 A 登录发消息，B 在另一设备收到相同正文，服务端只有一条正确归属的记录。
 
-当前仓库已具备 Android 七个 Maestro flow、iOS 原生和 Expo Go 游客入口及共享步骤、游客与双设备运行器、开发 fixture、只读 verifier 和跨仓 API 探针。Maestro CLI 语法检查、本地 PostgreSQL/API probe 和清理回读已通过。当前 31 项运行器/API/iOS 编排防护单测使用合成输入或 mock，不连接设备。[Android 验收记录](ANDROID_VALIDATION.md)和[iOS 验收记录](IOS_VALIDATION.md)区分这些结果与设备端到端。
+当前仓库已具备 Android 七个 Maestro flow、iOS 原生和 Expo Go 游客入口及共享步骤、游客与双设备运行器、开发 fixture、只读 verifier 和跨仓 API 探针。Maestro CLI 语法检查、本地 PostgreSQL/API probe 和清理回读已通过。当前 50 项运行器、build/run manifest、媒体签名与 API/iOS 编排检查包含合成输入或 mock；本轮新增 iOS/Android 本机 API probe 真实运行通过。[Android 验收记录](ANDROID_VALIDATION.md)和[iOS 验收记录](IOS_VALIDATION.md)区分这些结果与设备端到端。
 
 ## AI 如何操作 App
 

@@ -53,6 +53,35 @@ def local_database() -> tuple[str, str]:
     return f"postgresql://{user}@127.0.0.1:{params['port']}/{dbname}?{options}", dbname
 
 
+def record_fixture_event(path: Path, run_id: str, stage: str, **details) -> None:
+    # Record lifecycle metadata only. Never include credentials or request payloads.
+    event = {"run_id": run_id, "stage": stage, **details}
+    descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
+    with os.fdopen(descriptor, "a", encoding="utf-8") as output:
+        info = os.fstat(output.fileno())
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise FixtureError("Fixture lifecycle evidence must remain private (0600).")
+        output.write(json.dumps(event, sort_keys=True) + "\n")
+        output.flush()
+        os.fsync(output.fileno())
+
+
+def write_private_json(path: Path, value: dict) -> None:
+    path = path.expanduser()
+    if path.is_symlink():
+        raise FixtureError("Refusing to overwrite a symlinked cleanup receipt path.")
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+        json.dump(value, output, sort_keys=True)
+        output.write("\n")
+        output.flush()
+        os.fsync(output.fileno())
+    os.replace(temporary, path)
+
+
 def check_namespace(dsn: str, database: str, schema: str, *, preflight: bool = False) -> None:
     # An independent connection without the application's search_path override.
     with psycopg.connect(dsn) as connection:
@@ -108,6 +137,13 @@ def serve(dsn: str, database: str, app_repo: Path, platform: str) -> None:
     port, origin = matching_network(app_repo, os.environ.get("TENNIS_APP_NETWORK_CONFIG", ""), platform)
     run_id = secrets.token_hex(6)
     schema = f"test_mobile_{run_id}"
+    evidence_root = Path(__file__).resolve().parents[2] / "artifacts/backend/fixture-lifecycle"
+    evidence_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    run_evidence = evidence_root / run_id
+    run_evidence.mkdir(mode=0o700)
+    fixture_log = run_evidence / "fixture.log"
+    descriptor = os.open(fixture_log, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    os.close(descriptor)
     with tempfile.TemporaryDirectory(prefix=f"tennis-mobile-{run_id}-") as tmp, socket.socket() as listener:
         root = Path(tmp)
         os.environ.update(
@@ -136,6 +172,8 @@ def serve(dsn: str, database: str, app_repo: Path, platform: str) -> None:
             raise FixtureError("The development code must match the six-digit input.")
         listener.bind((HOST, port))
         check_namespace(dsn, database, schema, preflight=True)
+        record_fixture_event(fixture_log, run_id, "prepared", platform=platform, schema=schema,
+                             database=database, api_origin=origin)
 
         # Exception traces and access logs can contain request payloads or connection details.
         # Keep fixture output to safe stages/statuses; device evidence is captured separately.
@@ -159,18 +197,23 @@ def serve(dsn: str, database: str, app_repo: Path, platform: str) -> None:
                     json.dump({
                         "run_id": run_id, "schema": schema, "database": database,
                         "accounts": accounts, "code": settings.dev_sms_code, "conversation_id": conversation,
-                        "platform": platform, "api_origin": origin,
+                        "platform": platform, "api_origin": origin, "fixture_log": str(fixture_log),
                     }, output)
+                record_fixture_event(fixture_log, run_id, "seeded", account_count=2,
+                                     conversation_ready=True, database_health="ok")
                 print(f"Seeded run_id={run_id}; fixture={fixture_path}; port={settings.backend_port}", flush=True)
                 # Schema is already initialized. Keep unrelated video/location startup jobs off.
                 config = uvicorn.Config(app, lifespan="off", access_log=False, log_level="warning")
+                record_fixture_event(fixture_log, run_id, "serving", bind_host=HOST, port=settings.backend_port)
                 uvicorn.Server(config).run(sockets=[listener])
         finally:
             signal.signal(signal.SIGTERM, previous_term)
             try:
                 check_namespace(dsn, database, schema)
             except (FixtureError, psycopg.Error):
+                record_fixture_event(fixture_log, run_id, "teardown_unconfirmed", schema=schema)
                 raise FixtureError(f"Teardown unconfirmed: run_id={run_id} schema={schema}. See cleanup instructions.") from None
+            record_fixture_event(fixture_log, run_id, "teardown_verified", schema=schema)
             print(f"Teardown verified: run_id={run_id} schema={schema} absent", flush=True)
 
 
@@ -229,6 +272,8 @@ def main() -> int:
     cleanup = subcommands.add_parser("check-cleanup", help="Read back schema and directory absence")
     cleanup.add_argument("run_id")
     cleanup.add_argument("--tmp-root", type=Path, required=True, help="Original absolute TMPDIR used by serve")
+    cleanup.add_argument("--output", type=Path,
+                         help="Write a mode-0600 cleanup receipt under this run's artifacts directory")
     args = parser.parse_args()
     try:
         app_repo = args.app_repo.expanduser().resolve()
@@ -241,7 +286,10 @@ def main() -> int:
         elif args.action == "verify":
             verify(dsn, database, args.fixture)
         else:
-            print(json.dumps(check_cleanup(dsn, database, args.run_id, args.tmp_root)))
+            receipt = check_cleanup(dsn, database, args.run_id, args.tmp_root)
+            if args.output is not None:
+                write_private_json(args.output, receipt)
+            print(json.dumps(receipt))
     except KeyboardInterrupt:
         return 130
     except (FixtureError, NetworkError) as error:

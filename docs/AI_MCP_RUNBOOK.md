@@ -44,7 +44,7 @@ Agent transcript 每一行记录一个有界事件，至少包含：
 
     {"step":3,"tool":"inspect_screen","observation":"local-3","selector_source":"accessibility tree","expected":"登录网球账户 visible","result":"ok","duration_ms":842}
 
-完整记录还应包含 run_id、任务版本、flow/catalog revision、设备别名、构建摘要、开始和结束时间、每次动作的结果、失败原因和证据文件相对路径。不要把宿主的 accepted 或 started 状态写成测试通过。Agent 结果依据前后观察和页面断言。固定回放另查 JUnit，涉及写入时另查业务 verifier。
+完整记录还应包含 request_id、run_id、任务版本、flow/catalog revision、设备别名、构建摘要、开始和结束时间、每次动作的结果、失败原因和证据文件相对路径。AutoTest 共享 manifest schema 位于 scripts/run_manifest.py，设备运行器在动作前创建 claimed 记录，UI 与业务 verifier 完成后记 verified，独立清理回读完成后才允许 finalize 为 passed。不要把宿主的 accepted 或 started 状态写成测试通过。Agent 结果依据前后观察和页面断言。固定回放另查 JUnit，涉及写入时另查业务 verifier。
 
 ## 幂等、取消和证据
 

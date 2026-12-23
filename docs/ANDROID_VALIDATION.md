@@ -59,3 +59,8 @@ avdmanager create avd --name tennis-maestro-b --package 'system-images;android-3
 3. 让 Agent 操作专用游客设备：打开关注，进入登录，关闭后返回关注。先用显式 device_id 调用 inspect_screen，再从实际页面树选择控件，页面变更后重新观察。若找不到语义定位，再截图。run 使用短内联 YAML、单步动作与有界条件等待；以页面断言为结束条件，不输入凭据或发消息。私有记录包含工具名、设备别名、脱敏 selector、动作、断言和耗时；用量未暴露就记为不可得。
 4. 关闭 MCP 会话，确认设备释放，再用 CLI 回放游客 YAML。为同一设备保留单一控制端，探测失败也保留原始结果。只有发现明确的视觉定位缺口才引入 Midscene 对照。
 5. 启动新 fixture 执行 B 就绪、A 发一次、B 接收和数据库只读核验；结束后独立核对前台 run 的 schema 和临时文件清理，再以相同 APK、新 run_id 执行后台恢复。需要声明同一进程时，对比后台前后 B 的 PID 及进程状态。若被 OS 回收，记录为重启恢复。没有传输诊断时只报告功能恢复，APNs/FCM 不在验收范围。
+
+
+## 2026-12-23 平台身份 gate
+
+Android probe run add0194995ca 在本机专用空库验证 http://10.0.2.2:18080、401/201/200、只读唯一记录和 teardown；脱敏 fixture 日志保留于 AutoTest artifacts。当前产品 Expo 没有可信 android.package，没有 debug APK/AAB，Android system image license 未找到，adb devices 为空。因此未创建 AVD、未执行 Android UI 或双设备消息。门禁收据在开发机私有 /private/tmp/tennis-autotest-build-gate-20261223/android-handoff.json。

@@ -38,6 +38,7 @@ class MessageRunnerTest(unittest.TestCase):
             "run_id": "012345abcdef", "schema": "test_mobile_012345abcdef",
             "database": "tennis_mobile_e2e_test",
             "platform": "android", "api_origin": "http://10.0.2.2:18080",
+            "fixture_log": str(self.root / "autotest/artifacts/backend/fixture-lifecycle/012345abcdef/fixture.log"),
             "code": "000000", "conversation_id": "test-conversation",
             "accounts": {
                 "A": {"phone": "12025550100", "nickname": "Mobile A 012345abcdef", "user_id": "user-a"},
@@ -48,8 +49,14 @@ class MessageRunnerTest(unittest.TestCase):
         self.fixture_path.parent.mkdir()
         self.fixture_path.write_text(json.dumps(self.fixture))
         self.fixture_path.chmod(0o600)
+        fixture_log = Path(self.fixture["fixture_log"])
+        fixture_log.parent.mkdir(parents=True, mode=0o700)
+        fixture_log.write_text('{"run_id":"012345abcdef","stage":"seeded"}\n')
+        fixture_log.chmod(0o600)
         self.args = SimpleNamespace(app_repo=self.app, fixture=self.fixture_path,
-                                    a="emulator-5554", b="emulator-5556", foreground_evidence=None)
+                                    a="emulator-5554", b="emulator-5556", foreground_evidence=None,
+                                    build_apk=self.root / "confirmed.apk",
+                                    build_source="synthetic:product-build")
 
     def test_fixture_private_file(self):
         self.assertEqual(runner.read_fixture(self.fixture_path), self.fixture)
@@ -109,13 +116,17 @@ class MessageRunnerTest(unittest.TestCase):
             kwargs["stdout"].flush()
             return subprocess.CompletedProcess(command, 0)
 
-        build = {"apk_sha256": {"base.apk": "a" * 64}}
+        build = {"android": "15", "apk_sha256": {"base.apk": "a" * 64}}
+        self.args.build_apk.write_bytes(b"trusted fixture apk")
+        def captured(args, **kwargs):
+            return "a" * 40 if args and args[0] == "git" else "2.14.0"
         with (
             patch.object(runner, "ROOT", self.root / "autotest"),
             patch.object(runner, "resolve_app", return_value=("example.tennis", "http://10.0.2.2:18080")),
             patch.object(runner, "require_empty_fixture"),
-            patch.object(runner, "capture", return_value="2.14.0"),
+            patch.object(runner, "capture", side_effect=captured),
             patch.object(runner, "device_build", return_value=build),
+            patch.object(runner, "android_artifact_manifest", return_value={"artifact_sha256": "a" * 64}),
             patch.object(runner, "run_flow", side_effect=flow),
             patch.object(runner.subprocess, "run", side_effect=verify),
         ):
@@ -191,7 +202,14 @@ class MessageRunnerTest(unittest.TestCase):
         self.simulate_run()
         self.assertEqual(self.stages, [("b-ready", self.args.b), ("a-send", self.args.a), ("b-receive", self.args.b)])
         result = self.root / "autotest/artifacts/maestro/android-message-012345abcdef/result.json"
-        self.assertTrue(json.loads(result.read_text())["passed"])
+        self.assertTrue(json.loads(result.read_text())["verified"])
+        record = json.loads((result.parent / "manifest.json").read_text())
+        self.assertEqual(record["status"], "verified")
+        self.assertRegex(record["request_id"], r"^[0-9a-f-]{36}$")
+        self.assertEqual(record["evidence"]["verify"], "verify.log")
+        self.assertEqual(record["evidence"]["fixture_log"], "fixture.log")
+        self.assertIn('"stage":"seeded"', (result.parent / "fixture.log").read_text())
+        self.assertEqual(len(record["evidence"]["junit"]), 3)
         self.assertFalse((self.app / "artifacts").exists())
 
     def test_failed_send_preserves_attempt_without_resend(self):
@@ -200,6 +218,10 @@ class MessageRunnerTest(unittest.TestCase):
         self.assertEqual(self.stages, [("b-ready", self.args.b), ("a-send", self.args.a)])
         attempt = self.root / "autotest/artifacts/maestro/android-message-012345abcdef"
         self.assertTrue((attempt / "run.json").is_file())
+        failed = json.loads((attempt / "manifest.json").read_text())
+        self.assertEqual(failed["manifest_version"], 1)
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["fixture"]["run_id"], "012345abcdef")
         self.assertFalse((attempt / "result.json").exists())
         with self.assertRaises(runner.RunError):
             self.simulate_run()
@@ -215,13 +237,33 @@ class MessageRunnerTest(unittest.TestCase):
     def test_background_requires_different_successful_foreground_run(self):
         evidence = self.root / "foreground"
         evidence.mkdir()
-        record = {"passed": True, "gate": "foreground", "run_id": self.fixture["run_id"]}
+        record = {"verified": True, "gate": "foreground", "run_id": self.fixture["run_id"]}
         (evidence / "result.json").write_text(json.dumps(record))
+        (evidence / "manifest.json").write_text(json.dumps({"status": "passed",
+            "fixture": {"run_id": self.fixture["run_id"]}}))
         with self.assertRaises(runner.RunError):
             runner.foreground_gate(evidence, self.fixture["run_id"])
         record["run_id"] = "abcdef012345"
         (evidence / "result.json").write_text(json.dumps(record))
+        (evidence / "manifest.json").write_text(json.dumps({"status": "passed",
+            "fixture": {"run_id": "abcdef012345"}}))
         runner.foreground_gate(evidence, self.fixture["run_id"])
+
+    def test_android_both_installs_must_match_trusted_apk(self):
+        args = SimpleNamespace(build_apk=self.root / "confirmed.apk")
+        builds = {"A": {"android": "15", "apk_sha256": {"base.apk": "a" * 64}},
+                  "B": {"android": "15", "apk_sha256": {"base.apk": "a" * 64}}}
+        with patch.object(runner, "android_artifact_manifest", return_value={"artifact_sha256": "a" * 64}):
+            with patch.object(runner, "device_build", side_effect=[builds["A"], builds["B"]]):
+                build_id, matched = runner.matched_builds(args, "android", {"A": "emulator-1", "B": "emulator-2"},
+                                                          "example.tennis")
+        self.assertEqual(build_id, "a" * 64)
+        self.assertEqual(matched["A"]["device_id"], "emulator-1")
+        with patch.object(runner, "android_artifact_manifest", return_value={"artifact_sha256": "b" * 64}):
+            with patch.object(runner, "device_build", side_effect=[builds["A"], builds["B"]]):
+                with self.assertRaisesRegex(runner.RunError, "trusted APK SHA-256"):
+                    runner.matched_builds(args, "android", {"A": "emulator-1", "B": "emulator-2"},
+                                          "example.tennis")
 
 
 if __name__ == "__main__":

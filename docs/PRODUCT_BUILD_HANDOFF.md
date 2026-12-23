@@ -1,0 +1,61 @@
+# 产品构建身份交接清单
+
+设备测试在身份门禁通过前停止。AutoTest 不从仓库名、竞赛分支、快手主站或 Expo Go 宿主推测产品 application ID。
+
+## 当前收据
+
+在 AutoTest 根目录执行：
+
+    export APP_REPO=/absolute/path/to/tennis_data_master_app
+    export IOS_NETWORK_CONFIG=/absolute/path/to/private/ios-network.json
+    export ANDROID_NETWORK_CONFIG=/absolute/path/to/private/android-network.json
+
+    python scripts/build_manifest.py check \
+      --app-repo "$APP_REPO" --platform ios \
+      --network-config "$IOS_NETWORK_CONFIG" \
+      --output artifacts/builds/ios-handoff.json
+
+    python scripts/build_manifest.py check \
+      --app-repo "$APP_REPO" --platform android \
+      --network-config "$ANDROID_NETWORK_CONFIG" \
+      --output artifacts/builds/android-handoff.json
+
+当前产品兼容 commit 为 b6b157f315fba9dbb9f25f39eff4bc38b9d913cd，SDK 为 54.0.0，版本为 1.0.0。当前配置没有可信 ios.bundleIdentifier 或 android.package，也没有产品 .app / debug APK，因此两个清单都应保持 status: blocked。输出只能放在 Git 忽略的私有 artifacts 目录。
+
+## 产品方需要提供
+
+### iOS
+
+- 从产品现有配置或已签名的内部 debug 构建确认 ios.bundleIdentifier。
+- 提供与该 ID 一致的 iOS Simulator .app；Info.plist 需要包含 CFBundleIdentifier、CFBundleShortVersionString、CFBundleVersion 和 CFBundleSupportedPlatforms: iPhoneSimulator。
+- .app 必须包含 main.jsbundle，并注明构建来源、产品 commit、Xcode/SDK、Simulator runtime 和 API origin。
+- 提供两个同 runtime 的专用 Simulator UDID，均为 Booted，设备数据彼此隔离。
+
+### Android
+
+- 从产品现有配置或已核验 debug APK 确认 android.package。
+- 提供与该 ID 一致的 debug APK、签名/来源、versionName、versionCode 和 SHA-256。
+- 用户在交互终端审阅并决定 Android system image license 后，创建两个专用 AVD，并提供两个真实 adb serial。
+- 记录 API origin 为 Android 模拟器专用的 http://10.0.2.2:<port>，后端仍只监听 127.0.0.1。
+
+## 生成可信 manifest
+
+拿到真实 artifact 后，分别执行：
+
+    python scripts/build_manifest.py create \
+      --app-repo "$APP_REPO" --platform ios \
+      --network-config "$IOS_NETWORK_CONFIG" \
+      --artifact "$IOS_SIMULATOR_APP" \
+      --runtime 'iOS 27.0' \
+      --source local:product-build@b6b157f \
+      --output artifacts/builds/ios-build-manifest.json
+
+    python scripts/build_manifest.py create \
+      --app-repo "$APP_REPO" --platform android \
+      --network-config "$ANDROID_NETWORK_CONFIG" \
+      --artifact "$ANDROID_DEBUG_APK" \
+      --runtime 'Android API 36' \
+      --source local:product-build@b6b157f \
+      --output artifacts/builds/android-build-manifest.json
+
+ready_for_device 必须为 true，并且两台设备的 runner manifest 必须引用同一个 artifact_sha256、产品 commit、app ID、版本、构建号、runtime 和 API origin。任何字段不一致都在设备控制前失败。

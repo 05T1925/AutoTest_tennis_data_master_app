@@ -160,9 +160,14 @@ def probe(app_repo, platform):
                 if prepared:
                     report["run_id"], report["schema"] = prepared.groups()
                     report.update(check_cleanup(dsn, database, report["run_id"], artifacts))
+                    report["fixture_log"] = str(
+                        ROOT / "artifacts/backend/fixture-lifecycle" / report["run_id"] / "fixture.log"
+                    )
+                    report["fixture_log_present"] = Path(report["fixture_log"]).is_file()
                     # The fixture maps KeyboardInterrupt to 130 after Uvicorn propagates SIGTERM.
                     report["cleanup_passed"] = (
                         report.get("stop_signal") == "SIGTERM" and report["fixture_exit"] in (0, 130)
+                        and report["fixture_log_present"]
                         and f"Teardown verified: run_id={report['run_id']} schema={report['schema']} absent" in stages
                     )
         require(report["api_passed"] and report["cleanup_passed"], "Probe or teardown did not pass; inspect result.json.")
