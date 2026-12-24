@@ -22,6 +22,15 @@ def tree(*nodes):
 
 
 class AgentCliStepTest(unittest.TestCase):
+    def test_journal_gate_text_changes_page_fingerprint(self):
+        practice = tree((agent.JOURNAL_DIALOG_TITLE, 'true'),
+                        (agent.JOURNAL_GATE['记录练习'], 'true'), ('先看看', 'true'))
+        match = tree((agent.JOURNAL_DIALOG_TITLE, 'true'),
+                     (agent.JOURNAL_GATE['记录比赛'], 'true'), ('先看看', 'true'))
+        first = agent.observe(practice, device=DEVICE, run_id='run', path=Path('practice.json'), task='journal', goal='practice')
+        second = agent.observe(match, device=DEVICE, run_id='run', path=Path('match.json'), task='journal', goal='match')
+        self.assertNotEqual(first['page_fingerprint'], second['page_fingerprint'])
+
     def test_interactive_decision_budget_is_bounded_and_configurable(self):
         self.assertEqual(agent.decision_timeout_seconds({}), 600)
         self.assertEqual(agent.decision_timeout_seconds({'AUTOTEST_AGENT_DECISION_TIMEOUT_SECONDS': '300'}), 300)
@@ -146,7 +155,7 @@ class AgentCliStepTest(unittest.TestCase):
 
     def test_journal_selected_candidate_controls_actual_tap_and_verifier(self):
         page = tree(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'), ('记录课程，保存课程日记', 'true'))
-        modal = tree(('需要登录', 'true'), ('记录比赛需要登录后继续', 'true'), ('先看看', 'true'))
+        modal = tree((agent.JOURNAL_DIALOG_TITLE, 'true'), ('记录比赛需要登录后继续', 'true'), ('先看看', 'true'))
         restored = page
         pages = [page, page, modal, modal, restored]
         count = {'value': 0}
@@ -173,7 +182,7 @@ class AgentCliStepTest(unittest.TestCase):
                     events = [json.loads(line) for line in (artifact / 'transcript.jsonl').read_text().splitlines()] if (artifact / 'transcript.jsonl').exists() else []
                     observed = events[0]
                     index = next(i for i, item in enumerate(observed['candidates']) if item['label'].startswith('记录比赛'))
-                    return {'request_id': observed['request_id'], 'observation_id': observed['observation_id'],
+                    return {'request_id': observed['request_id'], 'run_id': observed['run_id'], 'observation_id': observed['observation_id'],
                             'device_id': DEVICE, 'page_fingerprint': observed['page_fingerprint'],
                             'candidate': index, 'label': observed['candidates'][index]['label']}
                 stack.enter_context(patch.object(agent, 'read_decision', side_effect=lambda **_: make_decision()))
@@ -184,6 +193,9 @@ class AgentCliStepTest(unittest.TestCase):
         self.assertTrue(taps[0].startswith('记录比赛'))
         self.assertEqual(taps[1], '先看看')
         self.assertEqual(transcript[-1]['type'], 'passed')
+        self.assertEqual([item['action_number'] for item in transcript if item['type'] == 'action_intent'], [1, 2])
+        self.assertEqual([item['action_number'] for item in transcript if item['type'] == 'action_dispatched'], [1, 2])
+        self.assertTrue(any(item['type'] == 'post_action_observation' for item in transcript))
 
     def test_navigation_runs_from_home_through_follow_login_and_close(self):
         home = tree(('推荐', 'true'), ('关注', 'true'), ('附近', 'true'))
@@ -207,7 +219,7 @@ class AgentCliStepTest(unittest.TestCase):
                 events = [json.loads(line) for line in (artifact / 'transcript.jsonl').read_text().splitlines()]
                 observation = [value for value in events if value['type'] == 'observation'][-1]
                 choice = observation['candidates'][0]
-                return {'request_id': observation['request_id'], 'observation_id': observation['observation_id'],
+                return {'request_id': observation['request_id'], 'run_id': observation['run_id'], 'observation_id': observation['observation_id'],
                         'device_id': DEVICE, 'page_fingerprint': observation['page_fingerprint'],
                         'candidate': choice['index'], 'label': choice['label']}
             with contextlib.ExitStack() as stack:
@@ -251,7 +263,7 @@ class AgentCliStepTest(unittest.TestCase):
         for goal, expected in agent.JOURNAL_GOALS.items():
             with self.subTest(goal=goal), tempfile.TemporaryDirectory() as directory:
                 artifact = Path(directory) / 'run'
-                gate = tree(('需要登录', 'true'), (agent.JOURNAL_GATE[expected], 'true'), ('先看看', 'true'))
+                gate = tree((agent.JOURNAL_DIALOG_TITLE, 'true'), (agent.JOURNAL_GATE[expected], 'true'), ('先看看', 'true'))
                 pages = [page, page, gate, gate, page]
                 cursor, taps = {'value': 0}, []
                 def capture(device, path, env):
@@ -264,7 +276,7 @@ class AgentCliStepTest(unittest.TestCase):
                     observation = next(json.loads(line) for line in (artifact / 'transcript.jsonl').read_text().splitlines()
                                        if json.loads(line)['type'] == 'observation')
                     choice = next(item for item in observation['candidates'] if item['label'].startswith(expected))
-                    return {'request_id': observation['request_id'], 'observation_id': observation['observation_id'],
+                    return {'request_id': observation['request_id'], 'run_id': observation['run_id'], 'observation_id': observation['observation_id'],
                             'device_id': DEVICE, 'page_fingerprint': observation['page_fingerprint'],
                             'candidate': choice['index'], 'label': choice['label']}
                 with contextlib.ExitStack() as stack:
@@ -310,7 +322,7 @@ class AgentCliStepTest(unittest.TestCase):
     def test_wrong_journal_candidate_is_not_reselected(self):
         page = tree(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
                     ('记录课程，保存课程日记', 'true'))
-        gate = tree(('需要登录', 'true'), (agent.JOURNAL_GATE['记录比赛'], 'true'), ('先看看', 'true'))
+        gate = tree((agent.JOURNAL_DIALOG_TITLE, 'true'), (agent.JOURNAL_GATE['记录比赛'], 'true'), ('先看看', 'true'))
         pages, cursor = [page, page, gate], {'value': 0}
         with tempfile.TemporaryDirectory() as directory:
             artifact = Path(directory) / 'run'
@@ -324,7 +336,7 @@ class AgentCliStepTest(unittest.TestCase):
             def wrong_decision():
                 observation = json.loads((artifact / 'transcript.jsonl').read_text().splitlines()[0])
                 choice = next(item for item in observation['candidates'] if item['label'].startswith('记录比赛'))
-                return {'request_id': observation['request_id'], 'observation_id': observation['observation_id'],
+                return {'request_id': observation['request_id'], 'run_id': observation['run_id'], 'observation_id': observation['observation_id'],
                         'device_id': DEVICE, 'page_fingerprint': observation['page_fingerprint'],
                         'candidate': choice['index'], 'label': choice['label']}
             with contextlib.ExitStack() as stack:
@@ -342,6 +354,109 @@ class AgentCliStepTest(unittest.TestCase):
         self.assertEqual(sum(item['type'] == 'decision' for item in events), 1)
         self.assertEqual(events[-1]['failure'], 'selection_or_login_gate_mismatch')
 
+    def test_match_goal_with_practice_gate_fails_before_cancel(self):
+        page = tree(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
+                    ('记录课程，保存课程日记', 'true'))
+        gate = tree((agent.JOURNAL_DIALOG_TITLE, 'true'),
+                    (agent.JOURNAL_GATE['记录练习'], 'true'), ('先看看', 'true'))
+        pages, cursor, taps = [page, page, gate], {'value': 0}, []
+        with tempfile.TemporaryDirectory() as directory:
+            artifact = Path(directory) / 'run'
+            def capture(device, path, env):
+                value = pages[cursor['value']]
+                cursor['value'] += 1
+                raw = json.dumps(value, ensure_ascii=False).encode()
+                path.write_bytes(raw)
+                return raw, value
+            def decision(**_):
+                observation = json.loads((artifact / 'transcript.jsonl').read_text().splitlines()[0])
+                choice = next(item for item in observation['candidates'] if item['label'].startswith('记录比赛'))
+                return {'request_id': observation['request_id'], 'run_id': observation['run_id'], 'observation_id': observation['observation_id'],
+                        'device_id': DEVICE, 'page_fingerprint': observation['page_fingerprint'],
+                        'candidate': choice['index'], 'label': choice['label']}
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(patch.object(agent, 'preflight'))
+                stack.enter_context(patch.object(agent, 'capture_hierarchy', side_effect=capture))
+                stack.enter_context(patch.object(agent, 'capture_screenshot'))
+                stack.enter_context(patch.object(agent, 'read_decision', side_effect=decision))
+                stack.enter_context(patch.object(agent, '_run_single_tap', side_effect=lambda d, label, *a, **k: taps.append(label) or {'return_code': 0, 'label': label}))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                code = agent.run_interactive(DEVICE, artifact, {}, task='journal', goal='match')
+            events = [json.loads(line) for line in (artifact / 'transcript.jsonl').read_text().splitlines()]
+        self.assertEqual(code, 1)
+        self.assertEqual(taps, ["记录比赛，保存比赛日记"])
+        self.assertEqual(events[-1]['failure'], 'selection_or_login_gate_mismatch')
+
+    def test_cancel_restore_with_one_candidate_fails_and_keeps_two_actions(self):
+        page = tree(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
+                    ('记录课程，保存课程日记', 'true'))
+        gate = tree((agent.JOURNAL_DIALOG_TITLE, 'true'),
+                    (agent.JOURNAL_GATE['记录比赛'], 'true'), ('先看看', 'true'))
+        restored = tree(('记录练习，保存练习日记', 'true'))
+        pages, cursor, taps = [page, page, gate, gate, restored], {'value': 0}, []
+        with tempfile.TemporaryDirectory() as directory:
+            artifact = Path(directory) / 'run'
+            def capture(device, path, env):
+                value = pages[cursor['value']]
+                cursor['value'] += 1
+                raw = json.dumps(value, ensure_ascii=False).encode()
+                path.write_bytes(raw)
+                return raw, value
+            def decision(**_):
+                observation = next(json.loads(line) for line in (artifact / 'transcript.jsonl').read_text().splitlines()
+                                   if json.loads(line)['type'] == 'observation')
+                choice = next(item for item in observation['candidates'] if item['label'].startswith('记录比赛'))
+                return {'request_id': observation['request_id'], 'run_id': observation['run_id'], 'observation_id': observation['observation_id'],
+                        'device_id': DEVICE, 'page_fingerprint': observation['page_fingerprint'],
+                        'candidate': choice['index'], 'label': choice['label']}
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(patch.object(agent, 'preflight'))
+                stack.enter_context(patch.object(agent, 'capture_hierarchy', side_effect=capture))
+                stack.enter_context(patch.object(agent, 'capture_screenshot'))
+                stack.enter_context(patch.object(agent, 'read_decision', side_effect=decision))
+                stack.enter_context(patch.object(agent, '_run_single_tap', side_effect=lambda d, label, *a, **k: taps.append(label) or {'return_code': 0, 'label': label}))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                code = agent.run_interactive(DEVICE, artifact, {}, task='journal', goal='match')
+            events = [json.loads(line) for line in (artifact / 'transcript.jsonl').read_text().splitlines()]
+        self.assertEqual(code, 1)
+        self.assertEqual(taps, ['记录比赛，保存比赛日记', '先看看'])
+        self.assertEqual(events[-1]['failure'], 'journal_page_not_restored')
+        self.assertEqual([item['action_number'] for item in events if item['type'] == 'action_intent'], [1, 2])
+
+    def test_cancel_fresh_observation_from_old_page_is_rejected_before_cancel(self):
+        page = tree(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
+                    ('记录课程，保存课程日记', 'true'))
+        gate = tree((agent.JOURNAL_DIALOG_TITLE, 'true'),
+                    (agent.JOURNAL_GATE['记录比赛'], 'true'), ('先看看', 'true'))
+        pages, cursor, taps = [page, page, gate, page], {'value': 0}, []
+        with tempfile.TemporaryDirectory() as directory:
+            artifact = Path(directory) / 'run'
+            def capture(device, path, env):
+                value = pages[cursor['value']]
+                cursor['value'] += 1
+                raw = json.dumps(value, ensure_ascii=False).encode()
+                path.write_bytes(raw)
+                return raw, value
+            def decision(**_):
+                observation = next(json.loads(line) for line in (artifact / 'transcript.jsonl').read_text().splitlines()
+                                   if json.loads(line)['type'] == 'observation')
+                choice = next(item for item in observation['candidates'] if item['label'].startswith('记录比赛'))
+                return {'request_id': observation['request_id'], 'run_id': observation['run_id'], 'observation_id': observation['observation_id'],
+                        'device_id': DEVICE, 'page_fingerprint': observation['page_fingerprint'],
+                        'candidate': choice['index'], 'label': choice['label']}
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(patch.object(agent, 'preflight'))
+                stack.enter_context(patch.object(agent, 'capture_hierarchy', side_effect=capture))
+                stack.enter_context(patch.object(agent, 'capture_screenshot'))
+                stack.enter_context(patch.object(agent, 'read_decision', side_effect=decision))
+                stack.enter_context(patch.object(agent, '_run_single_tap', side_effect=lambda d, label, *a, **k: taps.append(label) or {'return_code': 0, 'label': label}))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                code = agent.run_interactive(DEVICE, artifact, {}, task='journal', goal='match')
+            events = [json.loads(line) for line in (artifact / 'transcript.jsonl').read_text().splitlines()]
+        self.assertEqual(code, 1)
+        self.assertEqual(taps, ['记录比赛，保存比赛日记'])
+        self.assertEqual(events[-1]['failure'], 'stale_page_before_cancel')
+
     def test_changed_page_after_decision_is_rejected_without_dispatch(self):
         home = tree(('推荐', 'true'), ('关注', 'true'), ('附近', 'true'))
         changed = tree((agent.MESSAGE_MARKER, 'true'))
@@ -358,7 +473,7 @@ class AgentCliStepTest(unittest.TestCase):
             def decision():
                 observation = json.loads((artifact / 'transcript.jsonl').read_text().splitlines()[0])
                 choice = observation['candidates'][0]
-                return {'request_id': observation['request_id'], 'observation_id': observation['observation_id'],
+                return {'request_id': observation['request_id'], 'run_id': observation['run_id'], 'observation_id': observation['observation_id'],
                         'device_id': DEVICE, 'page_fingerprint': observation['page_fingerprint'],
                         'candidate': choice['index'], 'label': choice['label']}
             with contextlib.ExitStack() as stack:

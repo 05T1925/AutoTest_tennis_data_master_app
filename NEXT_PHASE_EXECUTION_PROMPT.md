@@ -4,6 +4,16 @@
 
 ## 930c05e 后续复核（本轮）
 
+## 0fd8e65 后续复核（当前轮）
+
+- 本轮继续在 AutoTest `main` 上工作，产品 checkout 保持 `b6b157f315fba9dbb9f25f39eff4bc38b9d913cd`，产品工作区原有 `app/app/create-activity.tsx` 的 `activity.title-input` 和 `activity.save` 改动未触碰。
+- `scripts/agent_cli_step.py` 现在把日记候选按练习、比赛、课程的语义类别解析，并把 `run_id` 绑定到日记决策；登录拦截同时核对类别文案和真实标题 `需要登录`。取消登录前重新获取 hierarchy，取消动作有独立的 intent、dispatch、post observation 和连续 `action_number`。取消后必须恢复完整的三个启用候选，错选、旧 observation、错 request/device、类别缺失和候选集合变化均零派发或失败留证。
+- 本轮反例和全量 AutoTest unittest：117 项通过。覆盖日记三类别指纹、错类别拦截、取消后候选完整性、fresh observation、run/request/device 绑定、错选不重选和单设备门禁。
+- 固定 Maestro 游客流程在专用 `Tennis-AutoTest-A`（iPhone 17、iOS 27.0、Expo Go 54.0.7、Maestro 2.14.0、JDK 17）通过 1/1，证据在 `artifacts/maestro/ios-guest-expo-go.fIM8m5/`。旧合成登录设备上的失败 JUnit 仍保留，未当作通过。
+- 脚本化 Agent CLI 实际完成首页→关注→游客登录提示→登录页→关闭→关注提示恢复：run `dd41158f082e`、request `e0cbdd0f-8073-49ce-bb2e-4bf0847e11be`，3 次派发、0 错误点击、每次动作前重新读取 hierarchy，证据在 `artifacts/ios-run/agent-recovery.zvb52L/agent/`。CLI 不是 MCP；当前交互会话没有暴露四个 Maestro MCP 工具，Agent MCP 调用数为 0。
+- Activity 隔离 UI fixture `de51ff4e2209` 已由 UI 创建并打开详情，独立 verifier 确认 `activity_exists_private`、0 个视频；保存和详情证据在 `artifacts/ios-run/activity-current.onjfya/prepare.xml`、`save.xml`、`create-receipt.json`。训练列表把标题、类型和“删除日记”聚合到同一个 accessibility label，随后 CoreSimulatorService 断连；未取得唯一安全删除节点，因此没有发删除，也没有把列表回看/删除写成通过。fixture server 已记录 `Teardown verified`，独立 `cleanup.json` 确认 schema 和临时文件均不存在。
+- Activity API 之前的隔离生命周期 run `19a005a4986e` 仍为 HTTP、只读业务 verifier 和 cleanup 全通过的证据；当前轮没有使用共享或生产数据库。
+
 - 复核基线为 AutoTest 930c05e，产品 b6b157f。产品仍保留 activity.title-input 和 activity.save 两个未提交 testID。
 - P0 已定位为多个独立因素：Agent CLI 原来用 180 秒 hierarchy 外层预算，短于 MAESTRO_DRIVER_STARTUP_TIMEOUT=240000；固定 flow 在旧设备上遇到持久登录态，在新空白设备上遇到 Expo Go 首次资源下载和系统定位权限弹窗；Agent 首次观察还可能遇到 Expo Developer Menu Bottom Sheet。现已让 hierarchy 超时预算至少覆盖 driver 启动窗口并保留 stdout/stderr；Agent 启动先用有界首页 flow，且拒绝未清掉的 Bottom Sheet。新增单设备门禁，避免 Maestro 在多台 Booted Simulator 间复用错误 XCTest listener。
 - 新建 Tennis-AutoTest-A（iPhone 17 / iOS 27.0），安装 Expo Go 54.0.7。固定游客 flow 在该空白设备上 1/1 通过；同一构建的脚本化 Agent CLI 完成主页→关注→登录→关闭返回，3 次派发、0 错误点击。Agent MCP 工具目录仍未暴露，调用 0。

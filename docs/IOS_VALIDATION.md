@@ -139,6 +139,16 @@ python scripts/run-ios-message.py --app-repo "$APP_REPO" "$FIXTURE_FILE" \
 
 ## 2026-12-23 构建身份与 Agent gate 复核
 
+## 2026-12-24 Agent CLI 与 Activity UI 复核
+
+本轮使用新建的 `Tennis-AutoTest-A`（iPhone 17 / iOS 27.0 / UDID 仅保存在私有运行产物）和 Expo Go 54.0.7。固定游客 flow 1/1 通过，JUnit、截图、页面树和 XCTest 日志位于 `artifacts/maestro/ios-guest-expo-go.fIM8m5/`。Maestro 2.14.0、JDK 17 和本地 Metro/API origin 与此前 iOS 回归一致。
+
+脚本化 Agent CLI run `dd41158f082e`、request `e0cbdd0f-8073-49ce-bb2e-4bf0847e11be` 从首页逐步导航到关注页，打开真实登录页，再关闭并恢复关注游客提示。每个动作前重新采集 hierarchy，3 次派发，0 错误点击；transcript、单步 flow、截图与页面树在 `artifacts/ios-run/agent-recovery.zvb52L/agent/`。该结果属于脚本化 Agent CLI，不能升级为 Agent MCP；当前会话未暴露 `list_devices`、`inspect_screen`、`take_screenshot`、`run`，MCP 调用数为 0。
+
+Activity UI fixture run `de51ff4e2209` 在隔离数据库中通过真实 UI 保存并打开详情；独立只读核验确认本轮私有 Activity、0 个视频，证据在 `artifacts/ios-run/activity-current.onjfya/prepare.xml`、`save.xml`、`create-receipt.json`。返回训练列表时，活动标题、类型和删除动作被 XCTest hierarchy 聚合为一个 accessibility label；随后 CoreSimulatorService 断连。因为没有唯一且可证明属于本轮的删除控件，本轮停止在列表观察，没有猜测点击、没有删除历史数据，也没有把 Activity UI 完整闭环记为通过。
+
+fixture server 收到 SIGTERM 并记录 `Teardown verified`；独立 cleanup receipt `artifacts/ios-run/activity-current.onjfya/cleanup.json` 确认 `test_mobile_de51ff4e2209` schema 和本轮临时 fixture 文件均不存在。
+
 产品 HEAD 为 b6b157f315fba9dbb9f25f39eff4bc38b9d913cd，expo SDK 54.0.0、版本 1.0.0。Expo public config 未提供 ios.bundleIdentifier 或 android.package。当前产品树无 .app、APK、AAB、eas.json 或原生项目目录。门禁清单产物位于 AutoTest 私有 /private/tmp/tennis-autotest-build-gate-20261223/ios-handoff.json 与 android-handoff.json，两份均为 blocked；App ID 没有猜测。
 
 当前交互 Agent 工具目录再次检查没有 Maestro 的 list_devices、inspect_screen、take_screenshot、run。因此 Agent PoC 未执行、设备调用数为 0、request_id/observation transcript 未产生。上一个真实固定 CLI 回归仍在 AutoTest artifacts/maestro/ios-guest-expo-go.WwqcRm/junit.xml：Tennis-AutoTest-Guest / iPhone 17 / iOS 27.0 / Expo Go SDK 54，1/1 flow、0 failures、80.124 秒。该结果只代表 Maestro CLI。

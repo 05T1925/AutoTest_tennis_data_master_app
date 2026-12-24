@@ -111,6 +111,14 @@ AutoTest 8279ae7、产品 b6b157f。已复跑 72 项单测及 11 个 Maestro flo
 
 ## Element X 与 Bluesky Maestro 对照
 
+## 2026-12-24 运行结果与边界
+
+本轮验证把四类证据继续分开：117 项 AutoTest unittest 属于代码/替身证据；Activity API run `19a005a4986e` 属于隔离后端 HTTP、只读业务 verifier 和 cleanup 证据；Tennis-AutoTest-A 的固定 Maestro 1/1 和脚本化 Agent CLI 属于真实 Simulator 证据；Agent MCP 因宿主未提供四个 Maestro 工具而未运行。
+
+Activity UI 真实创建和详情打开通过，但列表 hierarchy 将本轮标题、类型和删除动作聚合，随后 CoreSimulatorService 断连。没有安全唯一的删除 selector，因此停止在列表观察并保留失败现场。下一轮应先恢复稳定的 Simulator/XCTest hierarchy，再由产品提供可独立识别的删除语义，才能继续列表归属、详情回看和安全删除。
+
+本轮未访问到新的公司 GitLab 正文；已核验的 Mobile Mirror、merchant-ai、ios-client、android-client checkout 和公开 Maestro/Agent Device/AndroidWorld/Element X/Bluesky 资料仍按前文记录。KStack 继续受公司 SSO 限制，不能从链接推断正文。
+
 本轮读取 Element X Android develop 的已公开 Maestro 文本消息与 room-list 同步示例，以及 Bluesky main 的 setupApp.yml 和登录 flow。Element X 先等待目标会话同步，再用本次 runId 生成唯一正文并在发送后有界等待；这支持了本项目保持单一 run_id、B 端文本等待和独立 DB verifier 分层的选择，不直接照搬其认证或 room selector。Bluesky 启动 flow 按平台声明权限，并对动画落稳设置明确等待；本项目仍把 Expo Go 首次系统提示限制在已观察到的文案和白名单内。登录 flow 显示输入焦点和键盘可遮住后续节点，进一步说明游客 PoC 应检查页面状态再操作，不能只依赖旧 observation。
 
 这两仓都使用各自固定 Maestro YAML。当前有一个具体启发，但没有引入第二执行器：消息 runner 新增 JUnit 计数/flow 身份校验及每阶段收据；AI 与 CLI 设备 gate 仍分开。公司 Mobile Mirror / merchant-ai 的参考 checkout 版本和既有证据记录见本节之前的本地仓范围说明。

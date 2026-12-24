@@ -28,6 +28,13 @@ JOURNAL_LABELS = ("记录练习", "记录比赛", "记录课程")
 JOURNAL_GOALS = {"practice": "记录练习", "match": "记录比赛", "lesson": "记录课程"}
 JOURNAL_GATE = {"记录练习": "记录练习需要登录后继续", "记录比赛": "记录比赛需要登录后继续",
                 "记录课程": "记录课程需要登录后继续"}
+JOURNAL_CATEGORIES = frozenset(JOURNAL_LABELS)
+JOURNAL_DIALOG_TITLE = "需要登录"
+
+
+def journal_category(text):
+    category = text.split("，", 1)[0]
+    return category if category in JOURNAL_CATEGORIES else None
 
 
 class AgentStepError(RuntimeError):
@@ -72,7 +79,7 @@ def classify(tree):
         return "host_overlay"
     if MESSAGE_MARKER in texts:
         return "wrong_page_messages"
-    if LOGIN_TITLE in texts or "需要登录" in texts:
+    if LOGIN_TITLE in texts or JOURNAL_DIALOG_TITLE in texts:
         return "login"
     if FOLLOW_MARKER in texts:
         return "follow_gate"
@@ -88,7 +95,7 @@ def candidates(tree, state, *, run_id="", observation_number=0, task="navigation
     if task == "journal":
         if state != "journal_options":
             return []
-        choices = [item for item in values if item["label"].startswith(JOURNAL_LABELS)]
+        choices = [item for item in values if journal_category(item["label"])]
         if len(choices) == 3:
             # Rotate the accessibility order per observation/run while retaining every visible choice.
             random.Random(f"{run_id}:{observation_number}").shuffle(choices)
@@ -103,7 +110,8 @@ def observe(tree, *, device, run_id, path, observation_number=0, task="navigatio
     landmarks = {FOLLOW_MARKER, MESSAGE_MARKER, LOGIN_TITLE, "需要登录", "先看看",
                  FOLLOW_ACTION, CLOSE_ACTION, "推荐", "关注", "附近", "打开创建菜单",
                  "创建网球日记", "首页, tab, 1 of 5", "训练, tab, 2 of 5",
-                 "消息, tab, 4 of 5", "我的, tab, 5 of 5", *JOURNAL_LABELS}
+                 "消息, tab, 4 of 5", "我的, tab, 5 of 5", *JOURNAL_LABELS,
+                 *JOURNAL_GATE.values()}
     stable = [{"path": item["path"], "label": item["label"], "enabled": item["enabled"]}
               for item in labels(tree) if item["label"] in landmarks
               or any(item["label"].startswith(label + "，") for label in JOURNAL_LABELS)]
@@ -301,6 +309,8 @@ def decision_timeout_seconds(env):
 def validate_decision(value, observation, request_id, device):
     expected = {"request_id": request_id, "observation_id": observation["observation_id"],
                 "device_id": device, "page_fingerprint": observation["page_fingerprint"]}
+    if observation["task"] == "journal":
+        expected["run_id"] = observation["run_id"]
     if any(value.get(key) != expected_value for key, expected_value in expected.items()):
         raise AgentStepError("decision_identity_mismatch")
     index = value.get("candidate")
@@ -346,10 +356,8 @@ def run_interactive(device, artifacts, env, *, task="navigation", goal=None):
     def decide_and_act(current, step):
         nonlocal dispatched
         needed = 3 if task == "journal" else 1
-        labels_now = [item["label"] for item in current["candidates"]]
-        categories = {next((label for label in JOURNAL_LABELS if text.startswith(label)), None)
-                      for text in labels_now} if task == "journal" else {None}
-        invalid_journal = task == "journal" and categories != set(JOURNAL_LABELS)
+        categories = {journal_category(item["label"]) for item in current["candidates"]}
+        invalid_journal = task == "journal" and categories != JOURNAL_CATEGORIES
         if (current["candidate_count"] != needed or any(not item["enabled"] for item in current["candidates"])
                 or invalid_journal):
             raise AgentStepError("candidate_set_missing_ambiguous_or_disabled")
@@ -392,6 +400,56 @@ def run_interactive(device, artifacts, env, *, task="navigation", goal=None):
         except AgentStepError as error:
             event({"type": "stop", "failure": str(error), "duration_ms": round((time.monotonic() - started) * 1000),
                    "actions_dispatched": dispatched, "action_outcome": "unknown_after_dispatch", "error_clicks": 0})
+            raise
+
+    def cancel_login_and_restore(after, after_tree):
+        nonlocal dispatched
+        cancel = [item for item in labels(after_tree) if item["label"] == "先看看"]
+        if len(cancel) != 1 or not cancel[0]["enabled"]:
+            raise AgentStepError("login_cancel_candidate_missing_or_ambiguous")
+        cancel_fresh_path = artifacts / "observation-002-cancel-fresh.json"
+        _, cancel_fresh_tree = capture_hierarchy(device, cancel_fresh_path, env)
+        cancel_fresh = observe(cancel_fresh_tree, device=device, run_id=run_id,
+                               path=cancel_fresh_path, task=task, goal=goal)
+        event({"type": "fresh_observation_check", "source_observation_id": after["observation_id"],
+               "fresh_observation_id": cancel_fresh["observation_id"],
+               "page_fingerprint": cancel_fresh["page_fingerprint"],
+               "assertion": cancel_fresh["page_fingerprint"] == after["page_fingerprint"],
+               "action": "cancel_login", "action_number": dispatched + 1})
+        if cancel_fresh["page_fingerprint"] != after["page_fingerprint"]:
+            raise AgentStepError("stale_page_before_cancel")
+        if env.get("APP_REPO"):
+            require_single_booted_simulator(device, env)
+        started = time.monotonic()
+        dispatched += 1
+        action_number = dispatched
+        event({"type": "action_intent", "observation_id": after["observation_id"],
+               "fresh_observation_id": cancel_fresh["observation_id"], "label": "先看看",
+               "action_number": action_number, "outcome": "unknown_until_observed"})
+        try:
+            action = _run_single_tap(device, "先看看", env, artifacts / "step-002-cancel")
+            event({"type": "action_dispatched", "observation_id": after["observation_id"],
+                   "fresh_observation_id": cancel_fresh["observation_id"],
+                   "page_fingerprint": after["page_fingerprint"], "choice": None,
+                   "action": action, "action_number": action_number})
+            restored_path = artifacts / "observation-003-restored.json"
+            _, restored_tree = capture_hierarchy(device, restored_path, env)
+            capture_screenshot(device, artifacts / "step-002-cancel-after.png", env)
+            restored = observe(restored_tree, device=device, run_id=run_id, path=restored_path,
+                               task=task, goal=goal)
+            event({"type": "post_action_observation", "observation_id": restored["observation_id"],
+                   "source_observation_id": after["observation_id"],
+                   "fresh_observation_id": cancel_fresh["observation_id"],
+                   "page_fingerprint": restored["page_fingerprint"], "anchor": restored["anchor"],
+                   "tree": restored_path.name, "screenshot": "step-002-cancel-after.png",
+                   "duration_ms": round((time.monotonic() - started) * 1000),
+                   "action_number": action_number})
+            return restored, restored_tree
+        except AgentStepError as error:
+            event({"type": "stop", "failure": str(error),
+                   "duration_ms": round((time.monotonic() - started) * 1000),
+                   "actions_dispatched": dispatched,
+                   "action_outcome": "unknown_after_dispatch", "error_clicks": 0})
             raise
 
     try:
@@ -444,27 +502,29 @@ def run_interactive(device, artifacts, env, *, task="navigation", goal=None):
         selected, after, after_tree = decide_and_act(current, 1)
         expected_label = JOURNAL_GOALS.get(goal)
         target_gate = JOURNAL_GATE.get(expected_label)
-        gate_visible = target_gate in [item["label"] for item in labels(after_tree)]
-        passed = selected["label"].startswith(expected_label or "no-goal-match") and gate_visible and after["anchor"] == "login"
+        after_labels = [item["label"] for item in labels(after_tree)]
+        gate_visible = set(after_labels).intersection(JOURNAL_GATE.values()) == {target_gate}
+        login_title_visible = JOURNAL_DIALOG_TITLE in after_labels
+        passed = (journal_category(selected["label"]) == expected_label
+                  and gate_visible and login_title_visible and after["anchor"] == "login")
         event({"type": "journal_verification", "goal": goal, "selected_label": selected["label"],
-               "expected_label": expected_label, "gate_visible": gate_visible, "assertion": passed,
+               "expected_label": expected_label, "expected_gate": target_gate,
+               "expected_title": JOURNAL_DIALOG_TITLE, "actions_dispatched": dispatched,
+               "gate_visible": gate_visible, "login_title_visible": login_title_visible,
+               "assertion": passed,
                "failure": None if passed else "selection_or_login_gate_mismatch"})
         if not passed:
             return 1
-        cancel = [item for item in labels(after_tree) if item["label"] == "先看看" and item["enabled"]]
-        if len(cancel) != 1:
-            event({"type": "stop", "failure": "login_cancel_candidate_missing_or_ambiguous", "error_clicks": 0})
-            return 1
-        cancel_fresh_path = artifacts / "observation-002-cancel-fresh.json"
-        _, cancel_fresh_tree = capture_hierarchy(device, cancel_fresh_path, env)
-        cancel_fresh = observe(cancel_fresh_tree, device=device, run_id=run_id, path=cancel_fresh_path, task=task, goal=goal)
-        if cancel_fresh["page_fingerprint"] != after["page_fingerprint"]:
-            raise AgentStepError("stale_page_before_cancel")
-        _run_single_tap(device, "先看看", env, artifacts / "step-002-cancel")
-        _, restored_tree = capture_hierarchy(device, artifacts / "observation-003-restored.json", env)
-        restored = [item["label"] for item in labels(restored_tree)]
-        restored_ok = classify(restored_tree) == "journal_options" and expected_label and any(x.startswith(expected_label) for x in restored)
+        restored, _ = cancel_login_and_restore(after, after_tree)
+        restored_categories = {journal_category(item["label"]) for item in restored["candidates"]}
+        restored_ok = (restored["anchor"] == "journal_options"
+                       and restored["candidate_count"] == 3
+                       and restored_categories == JOURNAL_CATEGORIES
+                       and all(item["enabled"] for item in restored["candidates"]))
         event({"type": "journal_cancel_verification", "assertion": restored_ok,
+               "restored_categories": sorted(restored_categories),
+               "expected_categories": sorted(JOURNAL_CATEGORIES),
+               "actions_dispatched": dispatched,
                "failure": None if restored_ok else "journal_page_not_restored"})
         if not restored_ok:
             return 1
@@ -472,7 +532,8 @@ def run_interactive(device, artifacts, env, *, task="navigation", goal=None):
                "task": task, "goal": goal, "selected_label": selected["label"]})
         return 0
     except AgentStepError as error:
-        event({"type": "stop", "failure": str(error), "actions_attempted": dispatched})
+        event({"type": "stop", "failure": str(error), "actions_attempted": dispatched,
+               "actions_dispatched": dispatched})
         return 1
     finally:
         lock.__exit__(None, None, None)
