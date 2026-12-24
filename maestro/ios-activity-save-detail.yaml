@@ -1,0 +1,24 @@
+appId: host.exp.Exponent
+name: Expo Go Activity save and detail
+---
+- assertVisible: '^AutoTest private practice ${MAESTRO_RUN_ID}$'
+- assertVisible: '^仅自己$'
+- assertVisible: '^.*选择视频$'
+- tapOn:
+    id: '^activity.save$'
+- runFlow:
+    when:
+      visible: '^(允许“Expo Go”使用你的位置？|Allow [“\"]Expo Go[”\"] to use your location\?)$'
+    commands:
+      - tapOn: '^(不允许|Don[’'']t Allow)$'
+- extendedWaitUntil:
+    visible: '^记录已保存$'
+    timeout: 20000
+- assertVisible: '^查看详情$'
+- takeScreenshot: activity-create-result
+- tapOn: '^查看详情$'
+- extendedWaitUntil:
+    visible: '^AutoTest private practice ${MAESTRO_RUN_ID}$'
+    timeout: 15000
+- assertVisible: '^日常对打$'
+- takeScreenshot: activity-created-detail

@@ -1,9 +1,8 @@
 """Run two-device message flows from AutoTest against an explicit product checkout."""
 
 import argparse
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from datetime import datetime, timezone
-import fcntl
 import http.client
 import json
 import os
@@ -29,6 +28,7 @@ from artifact_hash import sha256_path  # noqa: E402
 from build_manifest import android_artifact_manifest, BuildIdentityError  # noqa: E402
 from local_network import HOST, NetworkError, matching_network  # noqa: E402
 from run_manifest import add_evidence, create_run_manifest, write_manifest  # noqa: E402
+from device_lock import DeviceBusy, claim_devices as shared_claim_devices, device_fds  # noqa: E402
 
 
 class RunError(Exception):
@@ -185,7 +185,7 @@ def read_fixture(path):
 
 def capture(args, *, cwd=ROOT, timeout=30, env=None):
     # Raw output can contain private configuration or device details.
-    return subprocess.run(args, cwd=cwd, env=env, check=True, capture_output=True,
+    return subprocess.run(args, cwd=cwd, env=env, check=True, capture_output=True, pass_fds=device_fds(),
                           text=True, timeout=timeout).stdout.strip()
 
 
@@ -320,16 +320,11 @@ def matched_builds(args, platform, serials, app_id):
 
 @contextmanager
 def claim_devices(platform, serials):
-    locks = ROOT / "artifacts/maestro/device-locks"
-    locks.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with ExitStack() as stack:
-        for serial in sorted(serials):
-            stream = stack.enter_context((locks / f"{platform}-{serial}.lock").open("a"))
-            try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise RunError("A device is already owned by another message runner in this checkout.") from None
-        yield
+    try:
+        with shared_claim_devices(platform, serials):
+            yield
+    except DeviceBusy:
+        raise RunError("A device is already owned by another AutoTest runner on this machine.") from None
 
 
 def run_flow(artifacts, stage, serial, env):
@@ -362,7 +357,7 @@ def run_flow(artifacts, stage, serial, env):
                 "--debug-output", str(output / "debug"), "--flatten-debug-output",
                 "--test-output-dir", str(output / "screenshots"),
                 "--format", "junit", "--output", str(junit), str(FLOWS / f"{stage}.yaml"),
-            ], env=env, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=stage_timeout)
+            ], env=env, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=stage_timeout, pass_fds=device_fds())
         except (OSError, subprocess.SubprocessError) as error:
             reason = "maestro_timeout" if isinstance(error, subprocess.TimeoutExpired) else "maestro_execution_error"
             record.update(status="failed", failure_code=reason,

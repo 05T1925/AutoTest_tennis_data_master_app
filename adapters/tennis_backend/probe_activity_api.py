@@ -1,128 +1,299 @@
-"""Run an isolated, no-video private Activity API gate and verify cleanup."""
+"""Isolated private Activity gate with independent HTTP, DB and cleanup outcomes."""
 from __future__ import annotations
-import argparse, http.client, json, os, re, subprocess, sys, tempfile
+
+import argparse
+import http.client
+import json
+import os
 from pathlib import Path
-ROOT=Path(__file__).resolve().parents[2]
-FIXTURE=Path(__file__).with_name("mobile_message_fixture.py")
-sys.path.insert(0,str(Path(__file__).parent))
-from local_network import PLATFORMS, matching_network, NetworkError
-from mobile_message_fixture import FixtureError, check_cleanup, local_database
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = Path(__file__).with_name("mobile_message_fixture.py")
+sys.path.insert(0, str(FIXTURE.parent))
+from local_network import PLATFORMS, NetworkError, matching_network
+from mobile_message_fixture import FixtureError, check_cleanup, local_database, write_private_json
 from probe_message_api import await_fixture
+
+
+class ProbeFailure(FixtureError):
+    """Safe failure code for result summaries."""
+
+
+class HttpFailure(ProbeFailure):
+    def __init__(self, status):
+        super().__init__("unexpected_http_status")
+        self.status = status
+
+
+class InvalidResponseBody(ProbeFailure):
+    def __init__(self, status):
+        super().__init__("invalid_http_json_body")
+        self.status = status
+
+
+def require(condition, code):
+    if not condition:
+        raise ProbeFailure(code)
 
 
 def read_activity_state(dsn, schema, *, title=None, activity_id=None):
     import psycopg
     from psycopg import sql
-    assert re.fullmatch(r"test_mobile_[0-9a-f]{12}", schema)
-    predicate = "title" if title is not None else "tennis_activity_id"
-    value = title if title is not None else activity_id
-    with psycopg.connect(dsn) as connection:
+
+    require(isinstance(schema, str) and re.fullmatch(r"test_mobile_[0-9a-f]{12}", schema), "invalid_schema")
+    require((title is None) != (activity_id is None), "one_lookup_key_required")
+    predicate, value = ("title", title) if title is not None else ("tennis_activity_id", activity_id)
+    with psycopg.connect(dsn, connect_timeout=5, options="-c statement_timeout=5000") as connection:
         connection.execute("SET TRANSACTION READ ONLY")
         rows = connection.execute(sql.SQL(
             "SELECT tennis_activity_id, owner_user_id, activity_type, default_visibility, title, deleted_at "
             "FROM {}.tennis_activities WHERE {}=%s"
         ).format(sql.Identifier(schema), sql.Identifier(predicate)), (value,)).fetchall()
-        active_videos = connection.execute(sql.SQL(
-            "SELECT count(*) FROM {}.videos WHERE tennis_activity_id=%s AND deleted_at IS NULL"
-        ).format(sql.Identifier(schema)), (activity_id or (rows[0][0] if len(rows)==1 else ""),)).fetchone()[0]
-    return rows, active_videos
+        videos = connection.execute(sql.SQL(
+            "SELECT count(*) FROM {}.videos WHERE tennis_activity_id = ANY(%s)"
+        ).format(sql.Identifier(schema)), ([row[0] for row in rows],)).fetchone()[0]
+    return rows, videos
 
-def request(port,method,path,expected,*,payload=None,token=None):
-    conn=http.client.HTTPConnection("127.0.0.1",port,timeout=5)
-    headers={"Content-Type":"application/json"} if payload is not None else {}
-    if token: headers["Authorization"]=f"Bearer {token}"
-    try:
-        conn.request(method,path,json.dumps(payload) if payload is not None else None,headers)
-        response=conn.getresponse(); body=response.read(65536)
-        try: data=json.loads(body) if body else None
-        except json.JSONDecodeError: data=None
-        if response.status!=expected:
-            error=data.get("detail",data.get("error",{})) if isinstance(data,dict) else {}
-            code=error.get("code") if isinstance(error,dict) else None
-            raise FixtureError(f"{method} expected HTTP {expected}; received {response.status}; code={code or 'unknown'}.")
-        return data
-    finally: conn.close()
 
-def run(app_repo:Path, platform:str):
-    if os.environ.get("TENNIS_API_ENV")!="development": raise FixtureError("Set TENNIS_API_ENV=development explicitly.")
-    dsn,database=local_database(); port,origin=matching_network(app_repo,os.environ.get("TENNIS_APP_NETWORK_CONFIG",""),platform)
-    parent=ROOT/"artifacts/backend"; parent.mkdir(parents=True,exist_ok=True); artifacts=Path(tempfile.mkdtemp(prefix="activity-probe-",dir=parent)); log=artifacts/"fixture.log"
-    env=dict(os.environ,TMPDIR=str(artifacts)); command=[sys.executable,str(FIXTURE),"--app-repo",str(app_repo)]
-    report={"kind":"activity_api","platform":platform,"api_origin":origin,"api_passed":False,"business_verify":False,"cleanup_passed":False}
-    process=None; fixture_file=None; run_id=None; activity_id=None; owner_token=None
+def request(port, method, path, expected, *, payload=None, token=None):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    headers = {"Content-Type": "application/json"} if payload is not None else {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     try:
-        report["commits"]={label:subprocess.check_output(["git","rev-parse","HEAD"],cwd=repo,text=True,timeout=5).strip() for label,repo in (("autotest_head",ROOT),("product_head",app_repo))}
+        connection.request(method, path, json.dumps(payload) if payload is not None else None, headers)
+        response = connection.getresponse()
+        if response.status != expected:
+            raise HttpFailure(response.status)
+        body = response.read(65536)
+        try:
+            return json.loads(body) if body else None
+        except json.JSONDecodeError:
+            raise InvalidResponseBody(response.status) from None
+    finally:
+        connection.close()
+
+
+def write_once(report, name, persist, port, method, path, expected, **kwargs):
+    # Intent survives process death. A partial run cannot leave a success receipt.
+    record = {"http_result": "response_unknown", "attempts": 1, "replayed": False}
+    report[name] = record
+    persist()
+    try:
+        result = request(port, method, path, expected, **kwargs)
+    except HttpFailure as error:
+        record.update(http_result="confirmed_failure", status=error.status)
+        raise
+    except InvalidResponseBody as error:
+        record.update(http_result="confirmed_success" if error.status == expected else "confirmed_failure",
+                      status=error.status, response_body="invalid_json")
+        raise
+    except (OSError, http.client.HTTPException, KeyboardInterrupt, SystemExit) as error:
+        record.update(status="response_unknown", reason=type(error).__name__)
+        if isinstance(error, (KeyboardInterrupt, SystemExit)):
+            report["interrupted"] = True
+        return None
+    else:
+        record.update(http_result="confirmed_success", status=expected)
+        return result
+    finally:
+        persist()
+
+
+def verify_state(dsn, fixture, title, activity_id, deleted, report):
+    # The run title lookup includes deleted rows and detects duplicate IDs too.
+    rows, videos = read_activity_state(dsn, fixture["schema"], title=title)
+    require(len(rows) == 1, "activity_count_mismatch")
+    row = rows[0]
+    require(len(row) == 6 and row[0] and (activity_id is None or row[0] == activity_id)
+            and row[1] == fixture["accounts"]["A"]["user_id"]
+            and list(row[2:5]) == ["casual_hit", "private", title], "identity_or_permission_mismatch")
+    require(bool(row[5]) == deleted and videos == 0, "activity_state_mismatch")
+    receipt = {"run_id": fixture["run_id"], "schema": fixture["schema"], "title": title,
+               "activity_id": row[0], "owner_user_id": row[1], "activity_type": row[2],
+               "default_visibility": row[3], "deleted_at": row[5], "video_count": videos,
+               "status": "activity_soft_deleted" if deleted else "activity_exists_private"}
+    report["business"]["receipts"].append(receipt)
+    report["business"]["status"] = receipt["status"]
+    return row[0]
+
+
+def verify_fixture_state(dsn, database, fixture, title, expected_status):
+    """Read-only verifier for UI-owned writes; never infers HTTP success."""
+    require(expected_status in {"activity_exists_private", "activity_soft_deleted"}, "invalid_expected_status")
+    require(fixture.get("database") == database, "fixture_database_mismatch")
+    run_id = fixture.get("run_id")
+    require(re.fullmatch(r"[0-9a-f]{12}", str(run_id)) and fixture.get("schema") == f"test_mobile_{run_id}",
+            "fixture_identity_mismatch")
+    require(title == f"AutoTest private practice {run_id}", "title_run_identity_mismatch")
+    rows, videos = read_activity_state(dsn, fixture["schema"], title=title)
+    require(len(rows) == 1, "activity_count_mismatch")
+    row = rows[0]
+    require(len(row) == 6 and row[0] and row[1] == fixture["accounts"]["A"]["user_id"] and row[2] == "casual_hit"
+            and row[3] == "private" and row[4] == title, "identity_or_permission_mismatch")
+    deleted = bool(row[5])
+    require(videos == 0 and deleted == (expected_status == "activity_soft_deleted"), "activity_state_mismatch")
+    return {"run_id": run_id, "schema": fixture["schema"], "title": title, "activity_id": row[0],
+            "owner_user_id": row[1], "status": expected_status, "video_count": videos,
+            "database_read_only": True}
+
+
+def exercise(port, dsn, fixture, report, persist):
+    run_id = fixture["run_id"]
+    require(re.fullmatch(r"[0-9a-f]{12}", run_id) and fixture["schema"] == f"test_mobile_{run_id}",
+            "fixture_identity_mismatch")
+    tokens = {}
+    for role in ("A", "B"):
+        account = fixture["accounts"][role]
+        login = request(port, "POST", "/api/v1/auth/phone-login", 200,
+                        payload={"phone": account["phone"], "code": fixture["code"]})
+        require(login.get("user", {}).get("user_id") == account["user_id"], "login_identity_mismatch")
+        tokens[role] = login["access_token"]
+    require(fixture["accounts"]["A"]["user_id"] != fixture["accounts"]["B"]["user_id"], "account_roles_overlap")
+    title = f"AutoTest private practice {run_id}"
+    created = write_once(report, "create", persist, port, "POST", "/api/v1/tennis-activities", 201,
+                         token=tokens["A"], payload={"title": title, "activity_type": "casual_hit",
+                         "default_visibility": "private", "note": f"run_id={run_id}"})
+    activity_id = created.get("tennis_activity_id") if isinstance(created, dict) else None
+    if report["create"]["http_result"] == "confirmed_success":
+        require(activity_id, "create_response_identity_missing")
+    activity_id = verify_state(dsn, fixture, title, activity_id, False, report)
+    report["create"]["activity_id"] = activity_id
+    if report["create"]["http_result"] == "response_unknown":
+        report["recovered_or_state_confirmed"] = True
+        return
+
+    endpoint = f"/api/v1/tennis-activities/{activity_id}"
+    detail = request(port, "GET", endpoint, 200, token=tokens["A"])
+    activity = detail.get("activity", {})
+    require(activity.get("tennis_activity_id") == activity_id
+            and activity.get("owner_user_id") == fixture["accounts"]["A"]["user_id"]
+            and activity.get("title") == title
+            and detail.get("permissions", {}).get("can_manage") is True
+            and detail.get("videos") == [] and detail.get("summary", {}).get("video_count") == 0
+            and detail.get("summary", {}).get("analysis_status") == "none", "identity_or_permission_mismatch")
+    report["owner_read"] = {"status": 200, "can_manage": True, "videos": 0}
+    denied = request(port, "GET", endpoint, 404, token=tokens["B"])
+    require(isinstance(denied, dict) and isinstance(denied.get("detail"), dict)
+            and denied["detail"].get("code") == "TENNIS_ACTIVITY_NOT_FOUND"
+            and title not in json.dumps(denied)
+            and fixture["accounts"]["A"]["user_id"] not in json.dumps(denied), "identity_or_permission_mismatch")
+    report["cross_account_read"] = {"status": 404, "code": "TENNIS_ACTIVITY_NOT_FOUND", "private_data_absent": True}
+    again = request(port, "GET", endpoint, 200, token=tokens["A"])
+    require(again.get("activity", {}).get("tennis_activity_id") == activity_id, "identity_or_permission_mismatch")
+    deleted = write_once(report, "delete", persist, port, "DELETE", endpoint, 200, token=tokens["A"])
+    if report["delete"]["http_result"] == "confirmed_success":
+        require(isinstance(deleted, dict) and deleted.get("success") is True
+                and deleted.get("tennis_activity_id") == activity_id and deleted.get("deleted_at"), "delete_response_mismatch")
+    verify_state(dsn, fixture, title, activity_id, True, report)
+    if report["delete"]["http_result"] == "response_unknown":
+        report["recovered_or_state_confirmed"] = True
+        return
+    request(port, "GET", endpoint, 404, token=tokens["A"])
+    report["owner_read_after_delete"] = {"status": 404}
+
+
+def summarize(report):
+    receipts = report["business"]["receipts"]
+    valid = len(receipts) == 2 and [r.get("status") for r in receipts] == ["activity_exists_private", "activity_soft_deleted"]
+    valid = valid and all(r.get("run_id") == report.get("run_id") and r.get("schema") == report.get("schema")
+                          and r.get("title") == f"AutoTest private practice {report.get('run_id')}"
+                          and r.get("activity_id") == report.get("create", {}).get("activity_id")
+                          and r.get("owner_user_id") == receipts[0].get("owner_user_id") for r in receipts)
+    report["business_verify"] = bool(valid)
+    report["api_passed"] = (all(report.get(name, {}).get("http_result") == "confirmed_success" for name in ("create", "delete"))
+                            and all(name in report for name in ("owner_read", "cross_account_read", "owner_read_after_delete"))
+                            and not report.get("failure") and not report.get("interrupted"))
+    report["cleanup_passed"] = report["cleanup"]["status"] == "cleaned"
+    report["overall"] = "passed" if report["api_passed"] and valid and report["cleanup_passed"] else "failed"
+    return 0 if report["overall"] == "passed" else 1
+
+
+def run(app_repo: Path, platform: str):
+    require(os.environ.get("TENNIS_API_ENV") == "development", "development_environment_required")
+    dsn, database = local_database()
+    port, origin = matching_network(app_repo, os.environ.get("TENNIS_APP_NETWORK_CONFIG", ""), platform)
+    parent = ROOT / "artifacts/backend"
+    parent.mkdir(parents=True, exist_ok=True)
+    artifacts = Path(tempfile.mkdtemp(prefix="activity-probe-", dir=parent))
+    log = artifacts / "fixture.log"
+    report = {"kind": "activity_api", "platform": platform, "api_origin": origin,
+              "business": {"status": "unknown", "receipts": []}, "cleanup": {"status": "cleanup_unknown"},
+              "overall": "running", "api_passed": False, "business_verify": False, "cleanup_passed": False}
+    def persist():
+        write_private_json(artifacts / "result.json", report)
+    process = None
+    persist()
+    try:
+        report["commits"] = {label: subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True, timeout=5).strip()
+                             for label, repo in (("autotest_head", ROOT), ("product_head", app_repo))}
         with log.open("wb") as output:
-            process=subprocess.Popen([*command,"serve","--platform",platform],env=env,stdout=output,stderr=subprocess.STDOUT)
-            fixture_file,run_id=await_fixture(process,log,artifacts,port); fixture=json.loads(fixture_file.read_text()); report["run_id"]=run_id; report["health"]={"status":"ok","environment":"development","database":"ok"}
-            account_a,account_b=fixture["accounts"]["A"],fixture["accounts"]["B"]
-            login_a=request(port,"POST","/api/v1/auth/phone-login",200,payload={"phone":account_a["phone"],"code":fixture["code"]}); owner_token=login_a["access_token"]
-            login_b=request(port,"POST","/api/v1/auth/phone-login",200,payload={"phone":account_b["phone"],"code":fixture["code"]}); stranger_token=login_b["access_token"]
-            title=f"AutoTest private practice {run_id}"
-            try:
-                created=request(port,"POST","/api/v1/tennis-activities",201,token=owner_token,payload={"title":title,"activity_type":"casual_hit","default_visibility":"private","note":f"run_id={run_id}"})
-            except (OSError, http.client.HTTPException, TimeoutError):
-                rows, _ = read_activity_state(dsn,fixture["schema"],title=title)
-                report["create"]={"status":"response_unknown","state_query_count":len(rows),"replayed":False}
-                if len(rows)!=1: raise FixtureError("Activity create result is unknown; read-only lookup did not find exactly one run record.") from None
-                activity_id=rows[0][0]
-            else:
-                activity_id=created["tennis_activity_id"]; report["create"]={"status":201,"activity_id":activity_id}
-            report["create"].setdefault("activity_id",activity_id)
-            detail=request(port,"GET",f"/api/v1/tennis-activities/{activity_id}",200,token=owner_token)
-            summary=detail["summary"]; permissions=detail["permissions"]
-            assert detail["activity"]["owner_user_id"]==account_a["user_id"] and detail["activity"]["title"]==title and permissions["can_manage"] is True and detail["videos"]==[] and summary["video_count"]==0 and summary["analysis_status"]=="none"
-            report["owner_read"]={"status":200,"videos":0,"can_manage":True}
-            denied=request(port,"GET",f"/api/v1/tennis-activities/{activity_id}",404,token=stranger_token)
-            error=denied.get("detail",{}) if isinstance(denied,dict) else {}
-            if not isinstance(error,dict) or error.get("code")!="TENNIS_ACTIVITY_NOT_FOUND" or title in json.dumps(denied) or account_a["user_id"] in json.dumps(denied):
-                raise FixtureError("B's denial code or private-data redaction differs.")
-            report["cross_account_read"]={"status":404,"code":"TENNIS_ACTIVITY_NOT_FOUND","private_data_absent":True}
-            again=request(port,"GET",f"/api/v1/tennis-activities/{activity_id}",200,token=owner_token); assert again["activity"]["tennis_activity_id"]==activity_id
-            before_rows,before_videos=read_activity_state(dsn,fixture["schema"],activity_id=activity_id)
-            if len(before_rows)!=1 or before_rows[0][0]!=activity_id or before_rows[0][1]!=account_a["user_id"] or before_rows[0][2]!="casual_hit" or before_rows[0][3]!="private" or before_rows[0][4]!=title or before_rows[0][5] is not None or before_videos!=0:
-                raise FixtureError("Read-only pre-delete Activity state differs from the unique private practice.")
-            report["db_before_delete"]={"count":1,"activity_id":activity_id,"active_video_count":before_videos,"deleted_at":None}
-            try:
-                deleted=request(port,"DELETE",f"/api/v1/tennis-activities/{activity_id}",200,token=owner_token)
-                assert deleted["success"] and deleted["tennis_activity_id"]==activity_id and deleted["deleted_at"]
-                deleted_at=deleted["deleted_at"]
-                report["delete"]={"status":200,"deleted_at":deleted_at}
-            except (OSError, http.client.HTTPException, TimeoutError):
-                rows, _ = read_activity_state(dsn,fixture["schema"],activity_id=activity_id)
-                if len(rows)!=1 or not rows[0][5]: raise FixtureError("Activity delete result is unknown; read-only lookup could not confirm soft deletion.") from None
-                deleted_at=rows[0][5]
-                report["delete"]={"status":"response_unknown","state":"soft_deleted","deleted_at":deleted_at,"replayed":False}
-            request(port,"GET",f"/api/v1/tennis-activities/{activity_id}",404,token=owner_token); report["owner_read_after_delete"]={"status":404}
-            rows, video_count = read_activity_state(dsn,fixture["schema"],activity_id=activity_id)
-            assert len(rows)==1
-            activity=rows[0]
-            assert activity[0] == activity_id and activity[1] == account_a["user_id"] and activity[2] == "casual_hit" and activity[3] == "private" and activity[4] == title and activity[5] and video_count == 0
-            report["business_verify"] = True
-            report["business_verify_receipt"] = {"activity_id":activity_id,"owner_user_id":activity[1],"activity_type":activity[2],"default_visibility":activity[3],"deleted_at":activity[5],"active_video_count":video_count}
-            report["api_passed"]=True
-    except Exception as error:
-        report["failure"]={"type":type(error).__name__}
+            process = subprocess.Popen([sys.executable, str(FIXTURE), "--app-repo", str(app_repo), "serve", "--platform", platform],
+                                       env=dict(os.environ, TMPDIR=str(artifacts)), stdout=output, stderr=subprocess.STDOUT)
+            fixture_file, run_id = await_fixture(process, log, artifacts, port)
+            fixture = json.loads(fixture_file.read_text())
+            report.update(run_id=run_id, schema=f"test_mobile_{run_id}")
+            require(fixture.get("run_id") == run_id and fixture.get("schema") == report["schema"], "fixture_identity_mismatch")
+            require(fixture.get("database") == database, "fixture_database_mismatch")
+            exercise(port, dsn, fixture, report, persist)
+    except (Exception, KeyboardInterrupt, SystemExit) as error:
+        code = str(error) if isinstance(error, ProbeFailure) else type(error).__name__
+        report["failure"] = {"type": type(error).__name__, "code": code}
+        if code in {"identity_or_permission_mismatch", "fixture_database_mismatch", "login_identity_mismatch"}:
+            report["business"]["status"] = code
     finally:
         if process is not None:
-            if process.poll() is None: process.terminate(); report["stop_signal"]="SIGTERM"
-            try: report["fixture_exit"]=process.wait(timeout=20)
-            except subprocess.TimeoutExpired: process.kill(); process.wait(timeout=5); report["cleanup_error"]="fixture_timeout"
-        stages=log.read_text() if log.exists() else ""
-        import re
-        prepared=re.search(r"^Preparing run_id=([0-9a-f]{12}) schema=(test_mobile_[0-9a-f]{12})$",stages,re.MULTILINE)
-        if prepared and prepared.group(2) == f"test_mobile_{prepared.group(1)}":
-            report["run_id"],report["schema"]=prepared.groups()
+            if process.poll() is None:
+                process.terminate()
+                report["stop_signal"] = "SIGTERM"
             try:
-                receipt=check_cleanup(dsn,database,report["run_id"],artifacts); report["cleanup"]=receipt; report["cleanup_passed"]=report.get("stop_signal")=="SIGTERM" and report.get("fixture_exit") in (0,130) and receipt["schema_absent"] and receipt["fixture_files_absent"]
-            except Exception as error: report["cleanup_error"]={"type":type(error).__name__}
-        report["fixture_log"]=str(ROOT/"artifacts/backend/fixture-lifecycle"/str(report.get("run_id",run_id))/"fixture.log") if (run_id or report.get("run_id")) else None
-        (artifacts/"result.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n"); print(json.dumps({"artifacts":str(artifacts),"api_passed":report["api_passed"],"business_verify":report["business_verify"],"cleanup_passed":report["cleanup_passed"]},ensure_ascii=False))
-    if not (report["api_passed"] and report["business_verify"] and report["cleanup_passed"]): return 1
-    return 0
+                report["fixture_exit"] = process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+                report["cleanup"]["reason"] = "fixture_timeout"
+        prepared = re.search(r"^Preparing run_id=([0-9a-f]{12}) schema=(test_mobile_[0-9a-f]{12})$",
+                             log.read_text() if log.exists() else "", re.MULTILINE)
+        if prepared and prepared[2] == f"test_mobile_{prepared[1]}" and report.get("run_id", prepared[1]) == prepared[1]:
+            report.update(run_id=prepared[1], schema=prepared[2])
+            try:
+                receipt = check_cleanup(dsn, database, prepared[1], artifacts)
+                cleaned = (receipt.get("run_id") == prepared[1] and receipt.get("schema") == prepared[2]
+                           and receipt.get("schema_absent") is True and receipt.get("fixture_files_absent") is True
+                           and report.get("stop_signal") == "SIGTERM" and report.get("fixture_exit") in (0, 130)
+                           and not report["cleanup"].get("reason"))
+                report["cleanup"].update(status="cleaned" if cleaned else "cleanup_failed", receipt=receipt)
+            except Exception as error:
+                report["cleanup"].update(status="cleanup_failed", reason=type(error).__name__)
+        report["fixture_log"] = str(log)
+        code = summarize(report)
+        persist()
+        print(json.dumps({"artifacts": str(artifacts), "overall": report["overall"],
+                          "api_passed": report["api_passed"], "business_verify": report["business_verify"],
+                          "cleanup_passed": report["cleanup_passed"]}, ensure_ascii=False))
+    return code
+
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__); parser.add_argument("--app-repo",required=True,type=Path); parser.add_argument("--platform",choices=PLATFORMS,default="ios"); args=parser.parse_args(); os.umask(0o077)
-    try: return run(args.app_repo.expanduser().resolve(),args.platform)
-    except (FixtureError,NetworkError) as error: print(f"Activity probe: {error}",file=sys.stderr); return 1
-if __name__=="__main__": raise SystemExit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app-repo", required=True, type=Path)
+    parser.add_argument("--platform", choices=PLATFORMS, default="ios")
+    args = parser.parse_args()
+    os.umask(0o077)
+    def interrupt(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, interrupt)
+    try:
+        return run(args.app_repo.expanduser().resolve(), args.platform)
+    except (FixtureError, NetworkError) as error:
+        print(f"Activity probe: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

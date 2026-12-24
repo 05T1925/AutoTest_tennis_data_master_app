@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+main() {
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 fail() { printf 'iOS smoke: %s\n' "$*" >&2; exit 1; }
 
@@ -62,3 +63,13 @@ fi
   --test-output-dir "$artifacts/screenshots" \
   --format junit --output "$artifacts/junit.xml" \
   "$flow" 2>&1 | tee "$artifacts/maestro.log"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  script_path="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
+  if [[ "${IOS_DEVICE_ID:-}" =~ ^[A-Fa-f0-9-]{36}$ ]]; then
+    exec python3 "$(dirname "$script_path")/device_lock.py" --platform ios --device "$IOS_DEVICE_ID" -- \
+      bash -c 'source "$1"; main "${@:2}"' _ "$script_path" "$@"
+  fi
+  main "$@"
+fi

@@ -1,5 +1,16 @@
 # 下一轮执行提示语 · 让 AI 在 iOS 上逐步操作，并验证首个网球业务
 
+## c78ae48 后本轮状态（2026-12-24）
+
+- Activity API 探针用独立 HTTP、业务与 cleanup 收据；写结果未知时只做有界只读回查，整轮失败。最终实现已在新建 PostgreSQL 17 专用库以 python -O 运行，run fea3538f2b2a 通过。删除数据库前独立回读测试 schema 数为零。
+- AutoTest 跨 checkout 的本机设备锁已接入两平台 smoke、双端 runner 及 Agent CLI；已验证并发、崩溃和仍存活的驱动子进程。外部 MCP/直接 CLI 仍需人工交接。
+- Agent CLI 新 observation ID 与页面指纹分别记录，三个日记候选交给决策方。替身验证了三个目标、过期和错选。Maestro MCP 四个工具未暴露，调用 0。
+- 单设备 Expo Go Activity 保存和详情已实测，加独立 DB 和 cleanup 证据；列表无法定位本轮记录，未发删除。产品 b6b157f 加两个未提交语义 testID；最后成功 UI bundle 缺可绑定摘要，不能当作原生交接。
+- 游客 Agent CLI 的 run 62605ae314f2、request 9d8d0d7f-1187-4ba2-b7ec-9ee71c62e933 拿到首页并记录了「关注」决策；真实 feed 从失败切到加载让整树指纹变化，门禁在 tap 前零点击拒绝。路由 landmark、排序无关候选指纹和类别完整性均有反例测试。锁测试曾因用了真实 UDID 与设备运行重合，后来换虚构标识和 POSIX fork；这两次修正后的设备复试 run cbcecb423b34、bb0fdb642a7c 均在 hierarchy_timeout 前 0 taps 停止。
+- 合成 UDID 和 POSIX fork 锁测试隔离后，全量 AutoTest 106 项单测通过。最终 Agent CLI 复试 run bb0fdb642a7c、request 643d3581-50b3-433a-afa7-54c458869ed6 在 hierarchy_timeout 结束，截图保留在 artifacts/ios-run/agent-guest-final.8cf29v/，0 taps；没有固定 CLI 回放。
+
+下一轮先复跑有界 Agent 导航与日记多候选，核验真实会话和起点，随后用同构建固定 CLI 回放；补齐从游客开始的 Activity 准备阶段、列表回看与记录专属删除入口。另备同 runtime 的第二台专用 Simulator 并检查账户存储隔离，才开始消息前台实验。以下保留上一阶段的任务细节供复跑参考。
+
 你负责在 AutoTest main 完成开发、实测、审核和提交。先读 AGENTS.md、README、[本轮研究](docs/RESEARCH_AND_NEXT_PHASE.md)、[iOS 指南](docs/IOS_VALIDATION.md)、[AI 操作规范](docs/AI_MCP_RUNBOOK.md)与[夹具契约](docs/FIXTURE_CONTRACTS.md)。产品 checkout 通过 APP_REPO 指定。核对两个仓库 HEAD 和工作区、AutoTest 的 origin/main，保留已有改动。研究基线为 AutoTest 8279ae7、产品 b6b157f，使用现场最新兼容版本。
 
 基线已有 72 项单测、11 个 YAML、消息异常诊断、双平台前台清理复查、构建与运行清单、历史树分析器。Expo Go 已跑过练习、比赛、课程登录拦截。按以下顺序完成三个独立增量。某一项缺环境时继续其余任务。已验证的历史回归只作对照。

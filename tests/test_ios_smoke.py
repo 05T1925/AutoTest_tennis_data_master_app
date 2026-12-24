@@ -20,7 +20,7 @@ class IosSmokeTest(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         scripts = self.root / 'scripts'
         scripts.mkdir()
-        for name in ('run-ios-smoke.sh', 'ios-target.cjs'):
+        for name in ('run-ios-smoke.sh', 'ios-target.cjs', 'device_lock.py'):
             shutil.copy(ROOT / 'scripts' / name, scripts)
         app = self.root / 'app'
         self.command('app/node_modules/.bin/expo', 'cat "$TEST_ROOT/config.json"')

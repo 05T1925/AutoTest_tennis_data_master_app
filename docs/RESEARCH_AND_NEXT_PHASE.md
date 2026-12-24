@@ -1,5 +1,19 @@
 # 公司与开源移动端自动化测试调研
 
+## c78ae48 之后的复核范围
+
+| 来源 | 本轮实际访问与证据边界 | 用到 AutoTest 的机制 |
+| --- | --- | --- |
+| kwai-mobile-mirror，60401be | 同级 checkout 的 docs/ai-recovery-validation.md、docs/agent-test-run-control-validation.md、docs/physical-validation-2026-10-07.md。文档分别包含替身恢复、执行控制与曾进行的实体设备验收；本轮未复跑其设备或服务。 | 使用 request 与 observation 分离、显式 owner、单次派发、验收和清理分别出证。 |
+| merchant-ai | 同级 checkout 的 docs/mobile-automation-testing.md 可读。查到本机实体设备 PoC 记录；本轮仅查阅文档。 | 界定设备、构建和任务，保存现象与未通过阶段。 |
+| ios-client、android-client | 同级 checkout 中可读源码和测试目录。只核验代码布局；没有本轮运行证据。 | 先用平台语义与固定构建减少选择器歧义。 |
+| KStack | 未取得 SSO 后正文，不能核验文档内容。 | 无。 |
+| [Maestro](https://docs.maestro.dev/) 与 [Element X Android](https://github.com/element-hq/element-x-android) | 查看公开执行说明与 Maestro flow 目录；只复跑 AutoTest 的 2.14.0。 | 采用小段语义流程和有界等待。 |
+| [Callstack Agent Device](https://github.com/callstackincubator/agent-device)、[AndroidWorld](https://github.com/google-research/android_world) | 查看公开设计资料，未运行两套工具。 | 观察实例绑定和任务环境隔离，业务状态由独立评测器确认。 |
+| [Expo SecureStore](https://docs.expo.dev/versions/v54.0.0/sdk/securestore/) | 查看 SDK 54 文档；本轮一台 Simulator，未证明双端认证存储隔离。 | 把 iOS Keychain 的会话留存列为起点门禁，不能用 Expo Go 重装代替账号隔离验证。 |
+
+这些核验限定在现有本地 checkout 和列出的公开资料。未将公司内部源码、账号、地址或测试产物复制进本仓；继续使用 Maestro，无新增 runner 框架。
+
 ## 8279ae7 复核 · 下一步用实时页面决定动作
 
 AutoTest 8279ae7、产品 b6b157f。已复跑 72 项单测及 11 个 Maestro flow 的语法检查。回读 iOS Expo Go 的历史 JUnit 为 1 例成功、84.932 秒。历史平台 API 收据 a52b6b24121f 和 add0194995ca 都记录 API 与清理通过。三类日记登录拦截已进入游客回归。下一轮直接执行[工作提示语](../NEXT_PHASE_EXECUTION_PROMPT.md)。

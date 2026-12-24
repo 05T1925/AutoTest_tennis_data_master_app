@@ -63,3 +63,12 @@ Agent 探索成功后，先保存候选步骤，再由人工审核选择器和�
 ## 与公司 Mobile Mirror 的复用边界
 
 AutoTest 采用其已验证的登记目标、设备 owner、fresh observation、requestId 幂等、证据分级和独立 cleanup 思路。当前不移植 Mobile Mirror 的 Workbench、Appium provider 或第二套 runner。测试行为继续由 AutoTest 的 Maestro flow 和 runner 维护，MCP 只承担受控的 AI 探索入口。
+
+
+## 本机锁与 Agent CLI 交接
+
+AutoTest 使用同一用户跨 checkout 的 flock，键为平台和设备；iOS UDID 统一大小写。受控入口从设备准备持有到最后一份证据写完。设备命令继承锁描述符，父进程被杀时仍在运行的命令继续持锁。最后一个持有者退出后内核解除锁；保留锁文件，PID 和时间戳只用于诊断，禁止按时间删锁。外部 Maestro MCP、裸 CLI 和人工操作不继承锁。操作前明确 owner，等待上一个操作和驱动结束，再从新观察开始；锁忙返回失败，不抢占。
+
+Agent CLI 使用每次观察新建的 observation_id 绑定 request、设备和 page_fingerprint。决策失效零派发；动作前重读并比对语义指纹，已知 Expo Bottom Sheet 遮罩仅留证据。日记任务提交三个候选和目标，故意错选时按失败保存，不重选。替身测试、真实 Agent CLI 和真实 Agent MCP 必须分别登记。本轮会话没有暴露四个 Maestro MCP 工具，无调用，无 Agent MCP 设备验收。
+
+页面指纹只由页面路由锚点、稳定导航地标、候选语义、路径与 enabled 状态构成。滚动 feed 的加载或网络错误文案变化不应使同页有效决策失效；若页面锚点或候选变化，仍须拒绝。首次 hierarchy 超时可以留截图并停止，但不得回放写动作来恢复结果。

@@ -1,0 +1,55 @@
+appId: host.exp.Exponent
+name: Expo Go Activity prepare private practice
+---
+- runFlow:
+    when:
+      visible: '^(在“Expo Go”中打开？|Open in [“\"]Expo Go[”\"]\?)$'
+    commands:
+      - tapOn: '^(打开|Open)$'
+- runFlow:
+    when:
+      visible: '^Continue$'
+    commands:
+      - tapOn: '^Continue$'
+- extendedWaitUntil:
+    visible: '^打开创建菜单$'
+    timeout: 30000
+- tapOn: '^打开创建菜单$'
+- extendedWaitUntil:
+    visible: '^创建网球日记$'
+    timeout: 8000
+- tapOn: '^创建网球日记$'
+- extendedWaitUntil:
+    visible: '^记录练习，.+$'
+    timeout: 8000
+- tapOn: '^记录练习，.+$'
+- extendedWaitUntil:
+    visible: '^需要登录$'
+    timeout: 8000
+- tapOn: '^去登录$'
+- extendedWaitUntil:
+    visible: '^登录网球账户$'
+    timeout: 10000
+- tapOn: '^请输入手机号$'
+- inputText: '${MAESTRO_FIXTURE_PHONE}'
+- tapOn:
+    id: '^login-verification-code$'
+- inputText: '${MAESTRO_FIXTURE_CODE}'
+- tapOn: '^登录网球账户$'
+- tapOn: '^登录 / 注册$'
+- extendedWaitUntil:
+    visible:
+      id: '^activity.title-input$'
+    timeout: 15000
+- tapOn:
+    id: '^activity.title-input$'
+- inputText: 'AutoTest private practice ${MAESTRO_RUN_ID}'
+- tapOn: '^活动信息$'
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- assertVisible: '^仅自己$'
+- assertVisible:
+    id: '^activity.save$'
+- takeScreenshot: activity-form-private-no-video

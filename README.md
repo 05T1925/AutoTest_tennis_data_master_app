@@ -192,7 +192,9 @@ git diff --check
 
 ## 实时单步 Agent CLI 与 Activity API probe
 
-当前交互宿主未暴露 Maestro MCP 时，可用 agent_cli_step.py 在一台专用 iOS Simulator 上做受控单步实验。它在等待决策期间独占设备锁，每一步先读取新的 hierarchy，再核对 observation_id、页面锚点、唯一启用候选，执行仅含一个 tapOn 的临时 flow，并重新读取页面。消息页的同名「去登录」、重复、禁用、空树、遮罩和过期 observation 都会零点击停止。它不读取或输入账号、验证码、密码或消息正文。
+当前交互宿主未暴露 Maestro MCP 时，可用 agent_cli_step.py 在一台专用 iOS Simulator 上做受控逐步实验。机器级设备锁按平台和 UDID 跨 checkout 共用，覆盖等待决策和证据落盘；父进程退出后，仍在运行且继承描述符的设备命令继续持锁；最后一个持有者退出后内核释放锁，文件保留作稳定互斥键。外部 MCP session 不受本机锁保护，必须单独确认 owner 与交接。
+
+每个 hierarchy 采集都有 UUID observation_id；page_fingerprint 只用于确认当前画面是否变化。Agent 决策输入须绑定 request_id、observation_id、设备和 fingerprint，旧、重放或错身份决策零点击拒绝。日记选择运行用 `--task journal --goal practice|match|lesson`，当前页会同时提供练习、比赛和课程三个可见候选；候选顺序按 run/observation 改变。选中项实际决定 tap，独立检查对应登录拦截和取消恢复。错误选择保留失败，不会自动再选。导航运行从首页开始，逐步检查关注、登录和关闭返回。
 
 ~~~bash
 export APP_REPO=/absolute/path/to/tennis_data_master_app
@@ -201,12 +203,11 @@ export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
 export MAESTRO_BIN="$HOME/.local/share/maestro/cli-2.14.0/bin/maestro"
 export MAESTRO_DRIVER_STARTUP_TIMEOUT=240000
 mkdir -p artifacts/ios-run/agent-cli-step
-printf '{"candidate":0}\n{"candidate":0}\n' | \
-  python scripts/agent_cli_step.py --device "$IOS_DEVICE_ID" \
+python scripts/agent_cli_step.py --device "$IOS_DEVICE_ID" --task navigation \
   --artifacts "artifacts/ios-run/agent-cli-step/<request-id>"
 ~~~
 
-每次实验的 transcript.jsonl、observation 页面树、单步 flow、截图和 Maestro 日志留在私有 artifacts。实际交互 Agent 选择应逐条输入 JSON；上面的两行仅是本地手工示例，不能作为 AI 证据。完成后释放设备，再单独运行 bash scripts/run-ios-smoke.sh "$APP_REPO" --expo-go 8003 作为 fixed_cli 对照。
+命令会把每次 observation 以 JSON 行写到终端。按刚输出的值逐步提交一个 decision，至少包含同一行的 request_id、observation_id、device_id、page_fingerprint、candidate 和精确 label；过期、重放或错绑定输入立即停止。日记评测使用 `--task journal --goal practice|match|lesson`，三个当前可见候选都会交给决策方，选择会影响实际单次 tap。shell 预置 decision 序列只用于替身回归。外部 MCP 不受本机互斥锁保护，必须在 CLI 前确认外部 session 已释放。
 
 私有无视频练习 API gate 使用隔离 PostgreSQL 和现有消息 fixture 的 A/B 合成账号：
 
@@ -216,4 +217,17 @@ export TENNIS_MOBILE_TEST_DSN='postgresql://<local-user>:<local-password>@127.0.
 python adapters/tennis_backend/probe_activity_api.py --app-repo "$APP_REPO" --platform ios
 ~~~
 
-它创建唯一 run_id 标题的 casual_hit、private Activity，不上传视频或课程；A 查询成功，B 得到 404 TENNIS_ACTIVITY_NOT_FOUND，A 删除后再查 404，并以独立只读连接核对软删除 deleted_at 和零关联视频。写入结果不明时该 probe 只查询状态，不自动重放。结果将 API、business verifier 和 cleanup 分开写入 artifacts/backend/activity-probe-*/result.json。
+它创建唯一 run_id 标题的 casual_hit、private Activity，不上传视频或课程；A 查询成功，B 得到 404 TENNIS_ACTIVITY_NOT_FOUND，A 删除后再查 404，并以独立只读连接核对唯一软删除记录和零关联视频。HTTP 写结果、只读 business 状态及 cleanup 是三个独立维度。写入结果不明时只做有界只读回查，不自动重放；业务状态确认不能把 HTTP unknown 改成成功。结果写入 artifacts/backend/activity-probe-*/result.json。
+
+### Expo Go 单设备 Activity 实验
+
+使用 [iOS 指南](docs/IOS_VALIDATION.md) 的专用设备、回环 Metro 和合成 A/B fixture。产品至少需要 `activity.title-input` 和 `activity.save`。两条 flow 分别停在填好的私有练习表单和已保存详情；开始前确认是当前项目的游客会话。fixture A 的凭据只从 mode 0600 的 fixture 文件读入私有环境，禁止作为命令行参数传入。运行时另存私有 JUnit、截图和调试日志。
+
+围绕两段 UI 和证据收集共用 `scripts/device_lock.py --platform ios --device "$IOS_DEVICE_ID" -- <本次测试命令>`。按顺序执行 `maestro/ios-activity-prepare.yaml` 和 `maestro/ios-activity-save-detail.yaml`，只在确认表单标题属于本轮后执行一次保存。保存阶段即使退出非零也用以下命令独立核验；不得重跑保存来覆盖未知结果：
+
+~~~bash
+.venv/bin/python scripts/verify_activity_state.py --fixture "$FIXTURE_FILE" \
+  --title "AutoTest private practice $RUN_ID" --expect activity_exists_private
+~~~
+
+准备阶段需从游客状态开始，退出 Expo Go 或重装后应独立验证认证状态。UI 保存和详情已有阶段证据，完整准备流程仍需从游客起点复跑。列表回看及删除等待实际树提供归属于此 run 的行级语义；删除入口未纳入回归。后续删除若结果未知，用 `--expect activity_soft_deleted` 只读核验。无论 UI 成败，停止本轮 fixture，再独立执行 `check-cleanup`；UI、业务 verifier 和 cleanup 各自保留结果。

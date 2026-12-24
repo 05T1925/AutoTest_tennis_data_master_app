@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+main() {
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 fail() { printf 'Android smoke: %s\n' "$*" >&2; exit 1; }
@@ -49,3 +50,13 @@ maestro test --device "$ANDROID_SERIAL" -e "MAESTRO_APP_ID=$app_id" \
   --test-output-dir "$artifacts/screenshots" \
   --format junit --output "$artifacts/junit.xml" \
   maestro/android-guest-smoke.yaml 2>&1 | tee "$artifacts/maestro.log"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  script_path="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
+  if [[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]; then
+    exec python3 "$(dirname "$script_path")/device_lock.py" --platform android --device "$ANDROID_SERIAL" -- \
+      bash -c 'source "$1"; main "${@:2}"' _ "$script_path" "$@"
+  fi
+  main "$@"
+fi

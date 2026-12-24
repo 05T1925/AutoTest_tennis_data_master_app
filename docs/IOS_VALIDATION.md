@@ -1,5 +1,9 @@
 # iOS Simulator 游客验收
 
+## 2026-12-24 Agent CLI 最终复试
+
+最终 run bb0fdb642a7c、request 643d3581-50b3-433a-afa7-54c458869ed6 已保留首次 Simulator 截图于 artifacts/ios-run/agent-guest-final.8cf29v/，但 Maestro XCTest hierarchy 超时；0 taps，没有固定 CLI 回放。此前 run 62605ae314f2 拿到首页且记录了模型的唯一「关注」选择；在真实首页从网络失败切到加载中的时间窗口内，旧全树指纹变化，动作前检查零点击拒绝。页面指纹现限于路由地标与排序无关的语义候选集。后续替身全量验证通过；本节最终复试仍未跑通设备闭环。锁测试使用虚构 UDID 和 POSIX fork，避免与专用 Simulator 冲突。
+
 产品 checkout 为 [b6b157f](https://github.com/annanliannan/tennis_data_master_app/commit/b6b157f315fba9dbb9f25f39eff4bc38b9d913cd)。两个入口共用 [游客页面步骤](../maestro/ios-guest-navigation.yaml)，结果按宿主区分。
 
 | 入口 | 范围和当前证据 |
@@ -120,7 +124,7 @@ python scripts/run-ios-message.py --app-repo "$APP_REPO" "$FIXTURE_FILE" \
   --a "$IOS_UDID_A" --b "$IOS_UDID_B" --build-app "$IOS_BUILD_APP" --build-source "$IOS_BUILD_SOURCE"
 ~~~
 
-运行器复用 B 就绪、A 发送一次、B 接收和独立只读 verifier。在本 checkout 内锁定 A/B，外部 MCP、CLI 或人工操作仍须停止。失败保留本轮收据、Maestro 日志和已有截图；用新 fixture 才能开始下一次。终止 fixture 后按照 README 执行 check-cleanup，将两项回读另存为 mode 0600 receipt。只有前台通过、清理确认且使用相同 build 时，才以新 fixture 附加 --background --foreground-evidence "$RUN_ARTIFACTS"；运行器会复查前台清理。后台目前只验功能恢复，不推断进程保留、传输方式或系统推送。
+运行器复用 B 就绪、A 发送一次、B 接收和独立只读 verifier。按平台和 UDID 在本机当前用户的各 checkout 间锁定 A/B；外部 MCP、直接 CLI 或人工操作仍须停止。失败保留本轮收据、Maestro 日志和已有截图；用新 fixture 才能开始下一次。终止 fixture 后按照 README 执行 check-cleanup，将两项回读另存为 mode 0600 receipt。只有前台通过、清理确认且使用相同 build 时，才以新 fixture 附加 --background --foreground-evidence "$RUN_ARTIFACTS"；运行器会复查前台清理。后台目前只验功能恢复，不推断进程保留、传输方式或系统推送。
 
 
 ## 2026-12-23 构建身份与 Agent gate 复核
@@ -171,3 +175,14 @@ finalize 修复现在重新读取全部实际 JUnit、阶段收据与顺序，�
 artifacts/validation/final-recheck.bcEmBh/unittest.log 与 maestro-syntax.log 保存最终静态检查结果；artifacts/validation/message-and-guest.8uyP4J/offline-selection.json 和 agent-gate.json 保存离线页面树定位与 MCP 门禁。历史失败层级的精确选择器 ^发布动态$ 命中 0 次；前缀 ^发布动态 命中多个说明和按钮候选而停止；观察到的完整 label ^发布动态，发布到社区$ 是唯一可供新一轮观察确认的候选。本分析没有触碰设备，也不是模型调用。
 
 按前文准备 APP_REPO、TENNIS_APP_NETWORK_CONFIG、IOS_DEVICE_ID 和 Metro 后，可设置 JDK 17、MAESTRO_BIN=~/.local/share/maestro/cli-2.14.0/bin/maestro、MAESTRO_DRIVER_STARTUP_TIMEOUT=240000，再执行 bash scripts/run-ios-smoke.sh "$APP_REPO" --expo-go 8003。本机 Xcode 现能列出专用 iOS 27.0 Simulator，Maestro CLI 也可运行。Google APIs Android 镜像许可文件缺失，未启动 Android 设备。产品没有可信原生 ID 和构建，故 iOS 真实基线仅用 Expo Go 测游客，不满足双账号消息的独立产品构建门禁。前台/后台 DB verifier 与清理没有本轮真实设备运行；runner 的两平台转场是 mock regression。
+
+
+## 2026-12-24 Activity API 与单设备 Expo Go 证据
+
+AutoTest 从 c78ae48 开始，产品 b6b157f。后端最终验证使用 Python 的优化模式和 PostgreSQL 17.12 新建的本机空库。run fea3538f2b2a、API origin http://127.0.0.1:18084：创建 201、A 读取 200、认证 B 404 且无私有内容、A 删除 200、删除后 404。只读 verifier 确认唯一私有无视频练习及唯一软删除行。SIGTERM 后回执确认 schema 与临时目录消失，独立 psql 查询剩余测试 schema 数为 0；随后删除专用数据库并停实例。私有证据：artifacts/backend/activity-probe-xf4__ht_/result.json。
+
+同一台 Tennis-AutoTest-Guest（iPhone 17、iOS 27.0）、Expo Go 54.0.7（host.exp.Exponent）、SDK 54、JDK 17 与 Maestro 2.14.0。单端 UI 使用 b6b157f 加 activity.title-input、activity.save 两个工作区 testID，Metro 由产品 checkout 提供，API 为上述回环 origin。合成 A 在独立 fixture run 6722205755fb 登录；从已填表单只点一次保存，打开练习详情。save-junit.xml 为 1 项通过；只读核验确认唯一 casual_hit/private 行、正确 owner 及零视频。截图、失败 JUnit、树和 cleanup-receipt.json 留在 artifacts/ios-run/activity-ui-evidence-x1/。独立清理回读确认 schema 和临时目录消失。
+
+完整创建回放曾被 Expo Go 引导层、Metro 入口和组合无障碍标签阻塞。最终保存阶段通过；训练列表未确认目标记录，UI 删除未派发。早期 manifest 的 JS digest 来自另一个 checkout，不能绑定到最后成功的 UI bundle。只有一台专用设备，双 Simulator 消息、两端会话隔离及前后台行为未验收；没有本项目可信独立原生构建。已知重启或重装 Expo Go 不足以证明 SecureStore 已清空。
+
+Agent CLI 另有一次真实 iOS 尝试保留在 artifacts/ios-run/agent-guest-final.mNgk61/，首页层级观察和截图可读。request 9d8d0d7f-1187-4ba2-b7ec-9ee71c62e933、run 62605ae314f2 中，模型按真实唯一候选提交「关注」；新的层级仍在首页，但 feed 从网络失败切换为加载中，整树指纹不同。门禁因此零点击停止。后来按路由地标和候选绑定指纹，并排除候选随机排序顺序后，完整替身测试通过。模拟器锁测试最初复用了同一真实 UDID，已换成合成 UDID；此后重跑 CLI 有一次卡在首页 hierarchy，run cbcecb423b34、request 568407a1-f222-4f12-8acf-ddd91991c0f7，截图位于 artifacts/ios-run/agent-guest-final.M898El/，0 taps、无 CLI replay。工具目录仍未提供 Maestro MCP，真实 Agent CLI 到设备动作/闭环尚未通过。
