@@ -15,6 +15,16 @@ probe = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(probe)
 RUN = '012345abcdef'
 TITLE = f'AutoTest private practice {RUN}'
+
+
+class ActivityReadbackTest(unittest.TestCase):
+    def test_post_delete_readback_rejects_a_different_activity_id(self):
+        from scripts.verify_activity_state import ProbeFailure, require_same_activity
+
+        receipt = {'activity_id': 'object-a'}
+        require_same_activity(receipt, 'object-a')
+        with self.assertRaisesRegex(ProbeFailure, 'activity_id_mismatch'):
+            require_same_activity(receipt, 'object-b')
 ACTIVITY = 'activity-one'
 
 

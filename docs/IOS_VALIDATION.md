@@ -1,5 +1,15 @@
 # iOS Simulator 游客验收
 
+## 2026-12-24 后续恢复结果
+
+本轮 AutoTest 基线为 930c05e，产品 b6b157f。旧 Tennis-AutoTest-Guest 仍有合成账号状态，固定游客 flow 在该设备上正确失败并保留 JUnit：层级可读，但游客提示不存在。为隔离 Keychain，创建 Tennis-AutoTest-A（C5EBAF30-0E57-4B25-9002-8E504B8EF86B，iPhone 17 / iOS 27.0），复制本机 Expo Go 54.0.7。
+
+新设备首次运行先等待 Expo Go 资源下载和首次引导，随后处理实际出现的定位权限弹窗“不允许”，再通过 simctl openurl exp://127.0.0.1:8003 激活同一 Metro。固定 ios-expo-go.yaml 最终 1/1 通过，JUnit、XCTest driver 日志、截图位于 artifacts/maestro/ios-guest-expo-go.fIM8m5/。Maestro hierarchy 未再超时；日志显示 XCTest listener 复用只在单设备启动时发生。
+
+脚本化 Agent CLI 使用同一空白设备和同一 Metro，run dd41158f082e、request e0cbdd0f-8073-49ce-bb2e-4bf0847e11be 完整通过。每次决策绑定 request、observation、device、fingerprint，fresh observation 3 次均相同；3 次动作分别为“关注”“去登录”“关闭登录”，最终回到关注游客提示。证据位于 artifacts/ios-run/agent-recovery.zvb52L/agent/。首次复试因 120 秒决策等待有界超时而失败，保留在 agent-recovery.pSNTBE/；当前默认预算扩为 600 秒，仍有 30–900 秒边界。
+
+Activity UI 新 fixture 准备阶段在 Expo Go Developer Menu Bottom Sheet 遮罩下停止，JUnit 为明确失败。层级只提供组合 Bottom Sheet 和背景页面，关闭按钮是无稳定 label 的图标；本轮没有坐标点击、没有 UI 写入或删除。Activity API 独立 run 19a005a4986e 已通过，结果在 artifacts/backend/activity-probe-ulizti9u/result.json。
+
 ## 2026-12-24 Agent CLI 最终复试
 
 最终 run bb0fdb642a7c、request 643d3581-50b3-433a-afa7-54c458869ed6 已保留首次 Simulator 截图于 artifacts/ios-run/agent-guest-final.8cf29v/，但 Maestro XCTest hierarchy 超时；0 taps，没有固定 CLI 回放。此前 run 62605ae314f2 拿到首页且记录了模型的唯一「关注」选择；在真实首页从网络失败切到加载中的时间窗口内，旧全树指纹变化，动作前检查零点击拒绝。页面指纹现限于路由地标与排序无关的语义候选集。后续替身全量验证通过；本节最终复试仍未跑通设备闭环。锁测试使用虚构 UDID 和 POSIX fork，避免与专用 Simulator 冲突。

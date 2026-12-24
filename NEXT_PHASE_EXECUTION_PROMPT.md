@@ -2,6 +2,13 @@
 
 ## c78ae48 后本轮状态（2026-12-24）
 
+## 930c05e 后续复核（本轮）
+
+- 复核基线为 AutoTest 930c05e，产品 b6b157f。产品仍保留 activity.title-input 和 activity.save 两个未提交 testID。
+- P0 已定位为多个独立因素：Agent CLI 原来用 180 秒 hierarchy 外层预算，短于 MAESTRO_DRIVER_STARTUP_TIMEOUT=240000；固定 flow 在旧设备上遇到持久登录态，在新空白设备上遇到 Expo Go 首次资源下载和系统定位权限弹窗；Agent 首次观察还可能遇到 Expo Developer Menu Bottom Sheet。现已让 hierarchy 超时预算至少覆盖 driver 启动窗口并保留 stdout/stderr；Agent 启动先用有界首页 flow，且拒绝未清掉的 Bottom Sheet。新增单设备门禁，避免 Maestro 在多台 Booted Simulator 间复用错误 XCTest listener。
+- 新建 Tennis-AutoTest-A（iPhone 17 / iOS 27.0），安装 Expo Go 54.0.7。固定游客 flow 在该空白设备上 1/1 通过；同一构建的脚本化 Agent CLI 完成主页→关注→登录→关闭返回，3 次派发、0 错误点击。Agent MCP 工具目录仍未暴露，调用 0。
+- 新隔离 PostgreSQL Activity API run 19a005a4986e 通过，HTTP、只读业务 verifier、cleanup 均通过，残留 schema 为 0。Activity UI 准备 flow 在 Expo Go Developer Menu 遮罩下停止；树只有 Bottom Sheet，关闭图标没有稳定语义。没有猜坐标、没有创建 Activity、没有删除历史对象。
+
 - Activity API 探针用独立 HTTP、业务与 cleanup 收据；写结果未知时只做有界只读回查，整轮失败。最终实现已在新建 PostgreSQL 17 专用库以 python -O 运行，run fea3538f2b2a 通过。删除数据库前独立回读测试 schema 数为零。
 - AutoTest 跨 checkout 的本机设备锁已接入两平台 smoke、双端 runner 及 Agent CLI；已验证并发、崩溃和仍存活的驱动子进程。外部 MCP/直接 CLI 仍需人工交接。
 - Agent CLI 新 observation ID 与页面指纹分别记录，三个日记候选交给决策方。替身验证了三个目标、过期和错选。Maestro MCP 四个工具未暴露，调用 0。

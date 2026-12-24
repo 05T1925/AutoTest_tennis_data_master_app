@@ -123,6 +123,21 @@ def _maestro(env):
     return env.get("MAESTRO_BIN") or "maestro"
 
 
+def require_single_booted_simulator(device, env):
+    # Maestro 2.14's standalone hierarchy can reuse another simulator's XCTest
+    # listener despite --device. Per-UDID locks cannot verify that listener.
+    try:
+        inventory = subprocess.run(["xcrun", "simctl", "list", "devices", "booted", "--json"],
+                                   cwd=ROOT, env=env, capture_output=True, text=True, timeout=30, check=True)
+        devices = json.loads(inventory.stdout)["devices"]
+        booted = {entry["udid"].upper() for entries in devices.values() for entry in entries
+                  if entry.get("state") == "Booted"}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
+        raise AgentStepError("simulator_inventory_unverified") from None
+    if booted != {device.upper()}:
+        raise AgentStepError("single_booted_simulator_required")
+
+
 def preflight(device, env):
     app_repo, port = env.get("APP_REPO"), env.get("IOS_METRO_PORT", "8003")
     if not app_repo:
@@ -130,22 +145,43 @@ def preflight(device, env):
     try:
         resolved = subprocess.run(["node", str(ROOT / "scripts/ios-target.cjs"), app_repo, "expo-go", port],
                                   cwd=ROOT, env=env, capture_output=True, text=True, timeout=20, check=True).stdout.strip()
-        devices = json.loads(subprocess.run(["xcrun", "simctl", "list", "devices", "--json"], cwd=ROOT,
-                                            env=env, capture_output=True, text=True, timeout=30, check=True).stdout)
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
         raise AgentStepError("device_or_project_preflight_failed") from None
-    state = next((entry.get("state") for group in devices.get("devices", {}).values()
-                  for entry in group if entry.get("udid") == device and entry.get("isAvailable") is True), None)
-    if resolved != DEFAULT_FLOW_APP_ID or state != "Booted":
+    if resolved != DEFAULT_FLOW_APP_ID:
         raise AgentStepError("device_or_project_identity_mismatch")
+    require_single_booted_simulator(device, env)
 
 
-def capture_hierarchy(device, output, env, timeout=180):
+def hierarchy_timeout_seconds(env):
+    raw = env.get("MAESTRO_DRIVER_STARTUP_TIMEOUT")
+    if raw is None:
+        return 180
+    if not isinstance(raw, str) or not raw.isdecimal():
+        raise AgentStepError("invalid_driver_startup_timeout")
+    startup_ms = int(raw)
+    if not 1000 <= startup_ms <= 600000:
+        raise AgentStepError("invalid_driver_startup_timeout")
+    return (startup_ms + 999) // 1000 + 60
+
+
+def capture_hierarchy(device, output, env, timeout=None):
     output.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    timeout = hierarchy_timeout_seconds(env) if timeout is None else timeout
     try:
         result = subprocess.run([_maestro(env), "--device", device, "hierarchy", "--no-ansi", "--no-reinstall-driver"],
                                 cwd=ROOT, env=env, capture_output=True, timeout=timeout, pass_fds=device_fds())
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as error:
+        diagnostics = {"failure": "hierarchy_timeout", "timeout_seconds": timeout,
+                       "driver_startup_timeout_ms": env.get("MAESTRO_DRIVER_STARTUP_TIMEOUT")}
+        for channel, content in (("stdout", error.stdout), ("stderr", error.stderr)):
+            if content:
+                path = output.with_suffix(f".timeout.{channel}.log")
+                path.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8", "replace"))
+                os.chmod(path, 0o600)
+                diagnostics[f"{channel}_file"] = path.name
+        metadata = output.with_suffix(".timeout.json")
+        metadata.write_text(json.dumps(diagnostics, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.chmod(metadata, 0o600)
         raise AgentStepError("hierarchy_timeout") from None
     if result.returncode:
         output.with_suffix(".stderr.log").write_bytes(result.stderr[-8192:])
@@ -171,7 +207,8 @@ def capture_screenshot(device, output, env, timeout=60):
     os.chmod(output, 0o600)
 
 
-def _run_single_tap(device, label, env, output, timeout=300):
+def _run_single_tap(device, label, env, output, timeout=None):
+    timeout = hierarchy_timeout_seconds(env) if timeout is None else timeout
     flow = output.with_suffix(".yaml")
     flow.write_text(f"appId: {DEFAULT_FLOW_APP_ID}\n---\n- tapOn: '^{re.escape(label)}$'\n", encoding="utf-8")
     os.chmod(flow, 0o600)
@@ -185,6 +222,34 @@ def _run_single_tap(device, label, env, output, timeout=300):
     if result.returncode:
         raise AgentStepError("tap_failed")
     return {"return_code": result.returncode, "label": label}
+
+
+def wait_for_home_page(device, artifacts, env):
+    """Wait for the app's semantic home anchor before creating the first Agent observation."""
+    flow = artifacts / "startup-home.yaml"
+    flow.write_text("appId: host.exp.Exponent\n---\n- runFlow:\n    when:\n      visible: '^Continue$'\n    commands:\n      - tapOn: '^Continue$'\n- extendedWaitUntil:\n    visible: '^推荐$'\n    timeout: 90000\n- assertNotVisible: '^Bottom Sheet$'\n", encoding="utf-8")
+    os.chmod(flow, 0o600)
+    output = artifacts / "startup-home.junit.xml"
+    log = artifacts / "startup-home.maestro.log"
+    timeout = hierarchy_timeout_seconds(env) + 120
+    try:
+        result = subprocess.run([_maestro(env), "test", "--device", device,
+                                 "--debug-output", str(artifacts / "startup-home-debug"),
+                                 "--flatten-debug-output", "--test-output-dir", str(artifacts / "startup-home-screenshots"),
+                                 "--format", "junit", "--output", str(output), str(flow)],
+                                cwd=ROOT, env=env, capture_output=True, timeout=timeout,
+                                pass_fds=device_fds())
+    except subprocess.TimeoutExpired as error:
+        for suffix, content in ((".stdout.log", error.stdout), (".stderr.log", error.stderr)):
+            if content:
+                path = artifacts / f"startup-home.timeout{suffix}"
+                path.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8", "replace"))
+                os.chmod(path, 0o600)
+        raise AgentStepError("home_startup_timeout") from None
+    log.write_bytes((result.stdout + result.stderr)[-32768:])
+    os.chmod(log, 0o600)
+    if result.returncode != 0:
+        raise AgentStepError("home_startup_not_ready")
 
 
 def read_decision(timeout=120, stream=None):
@@ -220,6 +285,17 @@ def read_decision(timeout=120, stream=None):
     if not isinstance(value, dict):
         raise AgentStepError("invalid_decision")
     return value
+
+
+def decision_timeout_seconds(env):
+    raw = env.get("AUTOTEST_AGENT_DECISION_TIMEOUT_SECONDS", "600")
+    try:
+        seconds = int(raw)
+    except (TypeError, ValueError):
+        raise AgentStepError("invalid_decision_timeout") from None
+    if not 30 <= seconds <= 900:
+        raise AgentStepError("invalid_decision_timeout")
+    return seconds
 
 
 def validate_decision(value, observation, request_id, device):
@@ -278,7 +354,7 @@ def run_interactive(device, artifacts, env, *, task="navigation", goal=None):
                 or invalid_journal):
             raise AgentStepError("candidate_set_missing_ambiguous_or_disabled")
         started_wait = time.monotonic()
-        decision = read_decision()
+        decision = read_decision(timeout=decision_timeout_seconds(env))
         selected = validate_decision(decision, current, request_id, device)
         event({"type": "decision", "observation_id": current["observation_id"],
                "page_fingerprint": current["page_fingerprint"], "candidate": selected["index"],
@@ -292,6 +368,8 @@ def run_interactive(device, artifacts, env, *, task="navigation", goal=None):
                "assertion": fresh["page_fingerprint"] == current["page_fingerprint"]})
         if fresh["page_fingerprint"] != current["page_fingerprint"]:
             raise AgentStepError("stale_page_fingerprint")
+        if env.get("APP_REPO"):
+            require_single_booted_simulator(device, env)
         started = time.monotonic()
         dispatched += 1
         event({"type": "action_intent", "observation_id": current["observation_id"],
@@ -318,6 +396,12 @@ def run_interactive(device, artifacts, env, *, task="navigation", goal=None):
 
     try:
         preflight(device, env)
+        if task == "navigation" and env.get("APP_REPO"):
+            wait_started = time.monotonic()
+            wait_for_home_page(device, artifacts, env)
+            event({"type": "home_startup_gate", "assertion": "^推荐$ visible",
+                   "duration_ms": round((time.monotonic() - wait_started) * 1000),
+                   "junit": "startup-home.junit.xml", "maestro_log": "startup-home.maestro.log"})
         first_path = artifacts / "observation-000.json"
         screenshot_failure = None
         try:

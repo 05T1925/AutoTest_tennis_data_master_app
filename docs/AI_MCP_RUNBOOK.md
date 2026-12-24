@@ -72,3 +72,5 @@ AutoTest 使用同一用户跨 checkout 的 flock，键为平台和设备；iOS 
 Agent CLI 使用每次观察新建的 observation_id 绑定 request、设备和 page_fingerprint。决策失效零派发；动作前重读并比对语义指纹，已知 Expo Bottom Sheet 遮罩仅留证据。日记任务提交三个候选和目标，故意错选时按失败保存，不重选。替身测试、真实 Agent CLI 和真实 Agent MCP 必须分别登记。本轮会话没有暴露四个 Maestro MCP 工具，无调用，无 Agent MCP 设备验收。
 
 页面指纹只由页面路由锚点、稳定导航地标、候选语义、路径与 enabled 状态构成。滚动 feed 的加载或网络错误文案变化不应使同页有效决策失效；若页面锚点或候选变化，仍须拒绝。首次 hierarchy 超时可以留截图并停止，但不得回放写动作来恢复结果。
+
+Maestro CLI 的 --device 不能单独证明 XCTest listener 归属；Agent CLI 现在要求锁内只有一台 Booted Simulator，并在启动和每次动作前检查设备清单。Agent 启动门禁等待首页语义，并将 Expo Developer Menu 的 Bottom Sheet 视为 host overlay；没有可读关闭语义时零派发停止。

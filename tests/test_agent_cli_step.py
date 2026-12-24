@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('agent_cli_step', ROOT / 'scripts/agent_cli_step.py')
 agent = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(agent)
-DEVICE = 'B224D854-8A07-4FE0-9983-5A28D1B6BFA0'
+DEVICE = '00000000-0000-4000-8000-000000000003'
 
 
 def tree(*nodes):
@@ -22,6 +22,73 @@ def tree(*nodes):
 
 
 class AgentCliStepTest(unittest.TestCase):
+    def test_interactive_decision_budget_is_bounded_and_configurable(self):
+        self.assertEqual(agent.decision_timeout_seconds({}), 600)
+        self.assertEqual(agent.decision_timeout_seconds({'AUTOTEST_AGENT_DECISION_TIMEOUT_SECONDS': '300'}), 300)
+        for value in ('29', '901', 'unbounded'):
+            with self.subTest(value=value), self.assertRaisesRegex(agent.AgentStepError, 'invalid_decision_timeout'):
+                agent.decision_timeout_seconds({'AUTOTEST_AGENT_DECISION_TIMEOUT_SECONDS': value})
+
+    def test_device_inventory_rejects_another_booted_simulator(self):
+        others = {'devices': {'ios': [{'udid': DEVICE, 'state': 'Booted'},
+                                     {'udid': '00000000-0000-4000-8000-000000000004', 'state': 'Booted'}]}}
+        completed = __import__('subprocess').CompletedProcess(['xcrun'], 0, json.dumps(others), '')
+        with patch.object(agent.subprocess, 'run', return_value=completed):
+            with self.assertRaisesRegex(agent.AgentStepError, 'single_booted_simulator_required'):
+                agent.require_single_booted_simulator(DEVICE, {})
+            others['devices']['ios'][1]['state'] = 'Shutdown'
+            completed.stdout = json.dumps(others)
+            agent.require_single_booted_simulator(DEVICE, {})
+
+    def test_startup_gate_uses_bounded_home_anchor_and_keeps_junit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stdout = b"1/1 Flow Passed"
+            completed = __import__('subprocess').CompletedProcess(['maestro'], 0, stdout, b'')
+            with patch.object(agent.subprocess, 'run', return_value=completed) as run:
+                agent.wait_for_home_page(DEVICE, root, {'MAESTRO_BIN': 'maestro'})
+            command = run.call_args.args[0]
+            self.assertIn('--format', command)
+            flow = Path(command[-1]).read_text()
+            self.assertIn("visible: '^推荐$'", flow)
+            self.assertIn('timeout: 90000', flow)
+            self.assertIn("assertNotVisible: '^Bottom Sheet$'", flow)
+            self.assertEqual(root.joinpath('startup-home.maestro.log').read_bytes(), stdout)
+
+    def test_startup_timeout_is_retained_and_never_retried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            expired = __import__('subprocess').TimeoutExpired(['maestro'], 420, output=b'partial startup', stderr=b'driver log')
+            with patch.object(agent.subprocess, 'run', side_effect=expired) as run:
+                with self.assertRaisesRegex(agent.AgentStepError, 'home_startup_timeout'):
+                    agent.wait_for_home_page(DEVICE, root, {'MAESTRO_BIN': 'maestro'})
+            run.assert_called_once()
+            self.assertEqual((root / 'startup-home.timeout.stdout.log').read_bytes(), b'partial startup')
+            self.assertEqual((root / 'startup-home.timeout.stderr.log').read_bytes(), b'driver log')
+
+    def test_hierarchy_budget_exceeds_configured_driver_startup_window(self):
+        self.assertEqual(agent.hierarchy_timeout_seconds({}), 180)
+        self.assertEqual(agent.hierarchy_timeout_seconds({'MAESTRO_DRIVER_STARTUP_TIMEOUT': '240000'}), 300)
+        for value in ('0', 'not-a-number', '600001'):
+            with self.subTest(value=value), self.assertRaisesRegex(agent.AgentStepError, 'invalid_driver_startup_timeout'):
+                agent.hierarchy_timeout_seconds({'MAESTRO_DRIVER_STARTUP_TIMEOUT': value})
+
+    def test_hierarchy_timeout_preserves_partial_driver_output_without_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'observation-000.json'
+            command = ['maestro', '--device', DEVICE, 'hierarchy']
+            expired = __import__('subprocess').TimeoutExpired(command, 300, output=b'partial hierarchy', stderr=b'xctest launch waiting')
+            with patch.object(agent.subprocess, 'run', side_effect=expired) as run:
+                with self.assertRaisesRegex(agent.AgentStepError, 'hierarchy_timeout'):
+                    agent.capture_hierarchy(DEVICE, output, {'MAESTRO_DRIVER_STARTUP_TIMEOUT': '240000', 'MAESTRO_BIN': 'maestro'})
+            run.assert_called_once()
+            self.assertEqual(run.call_args.kwargs['timeout'], 300)
+            self.assertEqual(output.with_suffix('.timeout.stdout.log').read_bytes(), b'partial hierarchy')
+            self.assertEqual(output.with_suffix('.timeout.stderr.log').read_bytes(), b'xctest launch waiting')
+            metadata = json.loads(output.with_suffix('.timeout.json').read_text())
+            self.assertEqual(metadata['driver_startup_timeout_ms'], '240000')
+            self.assertEqual(metadata['timeout_seconds'], 300)
+
     def test_page_fingerprint_is_stable_but_observation_instances_are_unique(self):
         page = tree((agent.FOLLOW_MARKER, 'true'), ('16:43', 'true'), ('Wi-Fi', 'true'))
         with tempfile.TemporaryDirectory() as directory:
@@ -109,7 +176,7 @@ class AgentCliStepTest(unittest.TestCase):
                     return {'request_id': observed['request_id'], 'observation_id': observed['observation_id'],
                             'device_id': DEVICE, 'page_fingerprint': observed['page_fingerprint'],
                             'candidate': index, 'label': observed['candidates'][index]['label']}
-                stack.enter_context(patch.object(agent, 'read_decision', side_effect=make_decision))
+                stack.enter_context(patch.object(agent, 'read_decision', side_effect=lambda **_: make_decision()))
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 code = agent.run_interactive(DEVICE, artifact, {}, task='journal', goal='match')
             transcript = [json.loads(line) for line in (artifact / 'transcript.jsonl').read_text().splitlines()]
@@ -148,7 +215,7 @@ class AgentCliStepTest(unittest.TestCase):
                 stack.enter_context(patch.object(agent, 'capture_hierarchy', side_effect=capture))
                 stack.enter_context(patch.object(agent, 'capture_screenshot'))
                 stack.enter_context(patch.object(agent, '_run_single_tap', side_effect=tap))
-                stack.enter_context(patch.object(agent, 'read_decision', side_effect=decision))
+                stack.enter_context(patch.object(agent, 'read_decision', side_effect=lambda **_: decision()))
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 code = agent.run_interactive(DEVICE, artifact, {})
             transcript = [json.loads(line) for line in (artifact / 'transcript.jsonl').read_text().splitlines()]
@@ -204,7 +271,7 @@ class AgentCliStepTest(unittest.TestCase):
                     stack.enter_context(patch.object(agent, 'preflight'))
                     stack.enter_context(patch.object(agent, 'capture_hierarchy', side_effect=capture))
                     stack.enter_context(patch.object(agent, 'capture_screenshot'))
-                    stack.enter_context(patch.object(agent, 'read_decision', side_effect=decision))
+                    stack.enter_context(patch.object(agent, 'read_decision', side_effect=lambda **_: decision()))
                     stack.enter_context(patch.object(agent, '_run_single_tap', side_effect=lambda d, label, *a, **k: taps.append(label) or {'return_code': 0, 'label': label}))
                     stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                     code = agent.run_interactive(DEVICE, artifact, {}, task='journal', goal=goal)
@@ -264,7 +331,7 @@ class AgentCliStepTest(unittest.TestCase):
                 stack.enter_context(patch.object(agent, 'preflight'))
                 stack.enter_context(patch.object(agent, 'capture_hierarchy', side_effect=capture))
                 stack.enter_context(patch.object(agent, 'capture_screenshot'))
-                stack.enter_context(patch.object(agent, 'read_decision', side_effect=wrong_decision))
+                stack.enter_context(patch.object(agent, 'read_decision', side_effect=lambda **_: wrong_decision()))
                 stack.enter_context(patch.object(agent, '_run_single_tap', side_effect=lambda d, label, *a, **k: taps.append(label) or {'return_code': 0, 'label': label}))
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 code = agent.run_interactive(DEVICE, artifact, {}, task='journal', goal='practice')
@@ -297,7 +364,7 @@ class AgentCliStepTest(unittest.TestCase):
             with contextlib.ExitStack() as stack:
                 stack.enter_context(patch.object(agent, 'preflight'))
                 stack.enter_context(patch.object(agent, 'capture_hierarchy', side_effect=capture))
-                stack.enter_context(patch.object(agent, 'read_decision', side_effect=decision))
+                stack.enter_context(patch.object(agent, 'read_decision', side_effect=lambda **_: decision()))
                 stack.enter_context(patch.object(agent, '_run_single_tap', side_effect=lambda *args: taps.append(args)))
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 code = agent.run_interactive(DEVICE, artifact, {})

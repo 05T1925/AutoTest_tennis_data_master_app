@@ -11,6 +11,11 @@ name: Expo Go Activity prepare private practice
       visible: '^Continue$'
     commands:
       - tapOn: '^Continue$'
+- runFlow:
+    when:
+      visible: '^Bottom Sheet$'
+    commands:
+      - tapOn: '^(关闭|Close)$'
 - extendedWaitUntil:
     visible: '^打开创建菜单$'
     timeout: 30000

@@ -11,10 +11,16 @@ from mobile_message_fixture import FixtureError, local_database
 from probe_activity_api import ProbeFailure, verify_fixture_state
 
 
+def require_same_activity(receipt, activity_id):
+    if activity_id is not None and receipt["activity_id"] != activity_id:
+        raise ProbeFailure("activity_id_mismatch")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture", required=True, type=Path)
     parser.add_argument("--title", required=True)
+    parser.add_argument("--activity-id", help="Require the same object ID observed before deletion")
     parser.add_argument("--expect", choices=("activity_exists_private", "activity_soft_deleted"), required=True)
     args = parser.parse_args()
     os.umask(0o077)
@@ -25,6 +31,7 @@ def main():
                 raise FixtureError("Fixture credentials must remain private.")
             fixture = json.load(stream)
         receipt = verify_fixture_state(dsn, database, fixture, args.title, args.expect)
+        require_same_activity(receipt, args.activity_id)
         print(json.dumps(receipt, ensure_ascii=False))
         return 0
     except (FixtureError, ProbeFailure, OSError, ValueError, KeyError) as error:
