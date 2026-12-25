@@ -125,3 +125,17 @@ exit "$TEST_EXIT"''')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / 'opened').read_text().strip(), 'exp://127.0.0.1:8003')
         self.assertIn('maestro/ios-expo-go.yaml', (self.root / 'args').read_text())
+
+    def test_journal_agent_prepare_opens_current_metro_and_stops_before_choice(self):
+        self.env['INSTALLED_ID'] = 'host.exp.Exponent'
+        result = self.smoke('--journal-agent-prepare', '8003')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'opened').read_text().strip(), 'exp://127.0.0.1:8003')
+        self.assertIn('maestro/ios-agent-journal-prepare.yaml', (self.root / 'args').read_text())
+        flow = (ROOT / 'maestro/ios-agent-journal-prepare.yaml').read_text()
+        self.assertIn("assertVisible: '^记录练习，.+$'", flow)
+        self.assertIn("assertVisible: '^记录比赛，.+$'", flow)
+        self.assertIn("assertVisible: '^记录课程，.+$'", flow)
+        self.assertNotIn("tapOn: '^记录练习", flow)
+        self.assertNotIn("tapOn: '^记录比赛", flow)
+        self.assertNotIn("tapOn: '^记录课程", flow)

@@ -199,6 +199,18 @@ artifacts/validation/final-recheck.bcEmBh/unittest.log 与 maestro-syntax.log �
 
 ## 2026-12-24 Activity API 与单设备 Expo Go 证据
 
+## 2026-12-25 下一阶段执行记录
+
+本轮先核对 AutoTest `main` 当前 HEAD `3ef3af7464129054e716a2c6d24832c3c55592f6`、产品 checkout HEAD `b6b157f315fba9dbb9f25f39eff4bc38b9d913cd` 和产品未提交 diff。产品保留 `activity.title-input`、`activity.save` 以及仅作用于 ProfileActivityRow 删除控件的 `profile.activity.delete`；没有提交或清理产品工作区。
+
+宿主能力检查实际调用 Maestro MCP `list_devices` 和 `inspect_screen`，读到 Tennis-AutoTest-A（iOS 27.0）当前训练页 hierarchy；没有调用 `run` 或 `take_screenshot`，Agent MCP 写动作数为 0。沙盒内 `simctl` 曾报告 CoreSimulatorService connection refused；在设备锁内以只读 `simctl list devices --json` 复核成功并确认设备 Booted。Maestro CLI 默认 Java 11，不满足 2.14.0 的 JDK 17 门禁，未在错误环境启动写设备 flow。
+
+Activity 列表 flow 已纠正为 `我的` 页的 ProfileActivityRow 路径。产品底部 `训练` tab 当前从 `data/mockData` 渲染，不能作为后端 Activity 回看证据。新的串行入口为 `activity-prepare` → `activity-save-detail` → `activity-open-profile` → `activity-open-training` → `activity-delete`；删除 flow 先核对精确 run 标题和 `profile.activity.delete`，再处理 `删除日记`、`取消`、`删除` 语义节点。UI 结果仍必须单独运行 `scripts/verify_activity_state.py --expect activity_soft_deleted`，并保存 HTTP、DB 和 cleanup 收据。
+
+本轮隔离环境使用临时产品 worktree、API 18089、Metro 8011、专用 PostgreSQL 17（55439）和 fixture `f2b372d4f27d`。Metro manifest 已确认 SDK 54、临时项目根和 API origin；bundle 请求最初因 `node_modules` 软链解析到原 checkout 而返回 404。切换为临时依赖副本后，bundle 以 HTTP 200 返回（6,641,482 bytes，SHA-256 `a270c59cb3f9e88e7eb77959b1e1bc220d2e413b36f99ddef0f275c31d38e839`）。
+
+修复后新建的 Activity prepare run `f2b372d4f27d` 在 37 秒后因首页锚点 `打开创建菜单|先选择这次记录的类型` 不可见而失败；没有创建、保存或删除请求。fixture 进程随后异常退出，独立记录保留旧 schema 残留并新启 fixture run `6eee589683bd`；这两个 schema 必须在收尾时分别回读清理。Maestro MCP 的两次实时 `inspect_screen` 在失败后均报告设备不可达；设备锁内只读 `simctl list devices --json` 后显示 UDID 仍为 Booted，但按门禁没有继续写操作。Activity UI 创建、Profile 回看和删除本轮均未运行，不能写成通过。
+
 AutoTest 从 c78ae48 开始，产品 b6b157f。后端最终验证使用 Python 的优化模式和 PostgreSQL 17.12 新建的本机空库。run fea3538f2b2a、API origin http://127.0.0.1:18084：创建 201、A 读取 200、认证 B 404 且无私有内容、A 删除 200、删除后 404。只读 verifier 确认唯一私有无视频练习及唯一软删除行。SIGTERM 后回执确认 schema 与临时目录消失，独立 psql 查询剩余测试 schema 数为 0；随后删除专用数据库并停实例。私有证据：artifacts/backend/activity-probe-xf4__ht_/result.json。
 
 同一台 Tennis-AutoTest-Guest（iPhone 17、iOS 27.0）、Expo Go 54.0.7（host.exp.Exponent）、SDK 54、JDK 17 与 Maestro 2.14.0。单端 UI 使用 b6b157f 加 activity.title-input、activity.save 两个工作区 testID，Metro 由产品 checkout 提供，API 为上述回环 origin。合成 A 在独立 fixture run 6722205755fb 登录；从已填表单只点一次保存，打开练习详情。save-junit.xml 为 1 项通过；只读核验确认唯一 casual_hit/private 行、正确 owner 及零视频。截图、失败 JUnit、树和 cleanup-receipt.json 留在 artifacts/ios-run/activity-ui-evidence-x1/。独立清理回读确认 schema 和临时目录消失。

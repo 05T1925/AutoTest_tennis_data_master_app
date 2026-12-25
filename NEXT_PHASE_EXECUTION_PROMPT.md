@@ -6,6 +6,13 @@
 
 ## 0fd8e65 后续复核（当前轮）
 
+## 2026-12-25 当前轮补充
+
+- 继续沿用 AutoTest `main`，基线已推进到 `3ef3af7464129054e716a2c6d24832c3c55592f6`；产品 checkout 仍为 `b6b157f315fba9dbb9f25f39eff4bc38b9d913cd`，产品工作区的 `activity.title-input`、`activity.save` 和 Profile 删除控件改动均保留未提交。
+- `scripts/run_ios_expo_go_fixture_flow.py` 现在把 malformed JUnit suite counts 记为失败收据，支持 checkout 外的绝对 artifacts 路径，并在 `main()` 中复用首次读取的 fixture，避免收尾重读被替换。
+- Activity 回看必须走 `我的` → ProfileActivityRow → 内部 `训练` tab。产品底部 `训练` tab 当前渲染 mock 数据，不能用来证明后端对象出现。新增 `activity-delete` flow 只处理当前 run 标题、删除控件和确认弹窗；业务状态仍由独立 read-only verifier 判定。
+- 本轮宿主实际完成 Maestro MCP `list_devices` + `inspect_screen` 能力检查，Agent MCP 写调用为 0。Activity prepare 在有效 Metro bundle 下仍因首页锚点不可见失败，随后两次 MCP `inspect_screen` 报设备不可达；设备锁内只读 `simctl` 复核显示 Booted，但没有继续写操作。默认 Java 11 不满足 Maestro 2.14.0 的 JDK 17 门禁；Activity UI 创建、Profile 回看和删除仍未通过。
+
 - 本轮继续在 AutoTest `main` 上工作，产品 checkout 保持 `b6b157f315fba9dbb9f25f39eff4bc38b9d913cd`，产品工作区原有 `app/app/create-activity.tsx` 的 `activity.title-input` 和 `activity.save` 改动未触碰。
 - `scripts/agent_cli_step.py` 现在把日记候选按练习、比赛、课程的语义类别解析，并把 `run_id` 绑定到日记决策；登录拦截同时核对类别文案和真实标题 `需要登录`。取消登录前重新获取 hierarchy，取消动作有独立的 intent、dispatch、post observation 和连续 `action_number`。取消后必须恢复完整的三个启用候选，错选、旧 observation、错 request/device、类别缺失和候选集合变化均零派发或失败留证。
 - 本轮反例和全量 AutoTest unittest：117 项通过。覆盖日记三类别指纹、错类别拦截、取消后候选完整性、fresh observation、run/request/device 绑定、错选不重选和单设备门禁。

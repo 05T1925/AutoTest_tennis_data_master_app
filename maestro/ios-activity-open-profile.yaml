@@ -1,0 +1,25 @@
+appId: host.exp.Exponent
+name: Return from saved Activity and open the authenticated profile
+---
+- runFlow:
+    when:
+      visible: '^返回$'
+    commands:
+      - tapOn: '^返回$'
+- extendedWaitUntil:
+    visible: '^先选择这次记录的类型$'
+    timeout: 10000
+- tapOn: '^返回创建选项$'
+- extendedWaitUntil:
+    visible: '^关闭创建菜单$'
+    timeout: 8000
+- tapOn: '^关闭创建菜单$'
+- extendedWaitUntil:
+    visible: '^推荐$'
+    timeout: 15000
+- tapOn: '^我的, tab, 5 of 5$'
+- extendedWaitUntil:
+    visible: '^编辑资料$'
+    timeout: 15000
+- assertVisible: '^编辑资料$'
+- takeScreenshot: profile-with-run-activity

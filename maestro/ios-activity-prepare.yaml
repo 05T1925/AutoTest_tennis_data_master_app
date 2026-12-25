@@ -17,13 +17,24 @@ name: Expo Go Activity prepare private practice
     commands:
       - tapOn: '^(关闭|Close)$'
 - extendedWaitUntil:
-    visible: '^打开创建菜单$'
+    visible: '^(打开创建菜单|先选择这次记录的类型)$'
     timeout: 30000
-- tapOn: '^打开创建菜单$'
+- runFlow:
+    when:
+      visible: '^打开创建菜单$'
+    commands:
+      - tapOn: '^打开创建菜单$'
+- runFlow:
+    when:
+      visible: '^创建网球日记$'
+    commands:
+      - extendedWaitUntil:
+          visible: '^创建网球日记$'
+          timeout: 8000
+      - tapOn: '^创建网球日记$'
 - extendedWaitUntil:
-    visible: '^创建网球日记$'
+    visible: '^先选择这次记录的类型$'
     timeout: 8000
-- tapOn: '^创建网球日记$'
 - extendedWaitUntil:
     visible: '^记录练习，.+$'
     timeout: 8000

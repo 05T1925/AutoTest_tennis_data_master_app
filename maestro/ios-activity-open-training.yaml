@@ -1,0 +1,12 @@
+appId: host.exp.Exponent
+name: Open the authenticated profile training list for this run
+---
+- extendedWaitUntil:
+    visible: '^编辑资料$'
+    timeout: 15000
+- tapOn: '^训练$'
+- extendedWaitUntil:
+    visible: '^AutoTest private practice ${MAESTRO_RUN_ID}$'
+    timeout: 15000
+- assertVisible: '^AutoTest private practice ${MAESTRO_RUN_ID}$'
+- takeScreenshot: training-with-run-activity

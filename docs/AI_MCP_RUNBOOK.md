@@ -6,6 +6,14 @@
 
 inspect_screen 返回紧凑页面树。run 接受 device_id 和 yaml、files、dir 三选一，还支持传入环境变量。首次 PoC 仅批准可核对的单步游客导航。下文的任务登记、观察有效期、请求去重均是 AutoTest 希望提供的约束，现阶段由操作者核对，原生 run 接口没有这些强制检查。MCP 会按设备缓存会话，单次调用返回后仍可能持有设备。交接前通过宿主结束对应会话并确认释放，无法确认时记录交接受阻。[观察](https://github.com/mobile-dev-inc/Maestro/blob/cli-2.14.0/maestro-cli/src/main/java/maestro/cli/mcp/tools/InspectScreenTool.kt) · [执行](https://github.com/mobile-dev-inc/Maestro/blob/cli-2.14.0/maestro-cli/src/main/java/maestro/cli/mcp/tools/RunTool.kt) · [会话](https://github.com/mobile-dev-inc/Maestro/blob/cli-2.14.0/maestro-cli/src/main/java/maestro/cli/mcp/McpMaestroSessionManager.kt)
 
+### 2026-12-25 当前会话能力检查
+
+本轮宿主实际调用了 Maestro MCP 的 `list_devices` 与 `inspect_screen`：连接设备为 Tennis-AutoTest-A（iOS 27.0），页面树成功读到已登录训练页、底部导航和创建入口。没有调用 `run`、`take_screenshot` 或任何写入动作，因此这次检查不构成 Agent MCP 业务验收。沙盒内 `simctl` 曾报告 CoreSimulatorService connection refused；随后在设备锁内以只读命令复核成功并确认该 UDID 为 Booted。Maestro CLI 环境默认 Java 11，而 Maestro 2.14.0 要求 JDK 17，未在错误环境启动写操作。
+
+Activity UI stages are serial and stateful: `activity-prepare` → `activity-save-detail` → `activity-open-profile` → `activity-open-training` → `activity-delete`. The bottom `训练` tab is a mock dashboard in the current product; backend Activity evidence must come from the authenticated `我的` ProfileActivityRow and the independent verifier.
+
+The later isolated Activity attempt kept the original failed JUnit when the prepare anchor was absent. Two subsequent MCP `inspect_screen` calls reported an unreachable device; a lock-held read-only `simctl` query later showed the simulator as Booted, but no write action was retried or promoted to a pass.
+
 先用相同的脱敏页面树比较固定选择器和 AI 建议。对照组保留原始完整标签，实验组一次只改一个条件。分别记录唯一合法目标的命中数、应停止时的错误派发数、模型请求数与耗时，报告分母。页面文字只作定位数据。截图可解释遮罩，最终断言沿用预设目标。
 
 | 样例 | 预期 |

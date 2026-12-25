@@ -1,0 +1,81 @@
+appId: host.exp.Exponent
+name: Prepare all guest journal candidates for Agent selection
+tags:
+  - ios
+  - agent-preparation
+---
+- runFlow:
+    when:
+      visible: '^(在“Expo Go”中打开？|Open in [“"]Expo Go[”"]\?)$'
+    commands:
+      - tapOn: '^(打开|Open)$'
+- extendedWaitUntil:
+    visible: '^(允许“Expo Go”使用你的位置？|Allow [“"]Expo Go[”"] to use your location\?|Continue|推荐)$'
+    timeout: 90000
+- runFlow:
+    when:
+      visible: '^(允许“Expo Go”使用你的位置？|Allow [“"]Expo Go[”"] to use your location\?)$'
+    commands:
+      - tapOn: '^(不允许|Don[’'']t Allow)$'
+- extendedWaitUntil:
+    visible: '^(Continue|推荐)$'
+    timeout: 30000
+- runFlow:
+    when:
+      visible: '^Continue$'
+    commands:
+      - tapOn: '^Continue$'
+- extendedWaitUntil:
+    visible: '^推荐$'
+    timeout: 90000
+- assertNotVisible: '^Bottom Sheet$'
+- tapOn: '^我的(, .*)?$'
+- extendedWaitUntil:
+    visible: '^(登录后使用我的页|编辑资料)$'
+    timeout: 10000
+- runFlow:
+    when:
+      visible: '^打开功能菜单$'
+    commands:
+      - tapOn: '^打开功能菜单$'
+      - extendedWaitUntil:
+          visible: '^关闭功能菜单$'
+          timeout: 8000
+      - runFlow:
+          when:
+            visible: '^编辑资料$'
+          commands:
+            - tapOn: '^设置.*$'
+            - extendedWaitUntil:
+                visible: '^退出登录$'
+                timeout: 8000
+            - tapOn: '^退出登录$'
+            - extendedWaitUntil:
+                visible: '^退出登录$'
+                timeout: 8000
+            - tapOn: '^退出登录$'
+            - extendedWaitUntil:
+                visible: '^登录 / 注册$'
+                timeout: 15000
+      - runFlow:
+          when:
+            visible: '^关闭功能菜单$'
+          commands:
+            - tapOn: '^关闭功能菜单$'
+- assertVisible: '^登录后使用我的页$'
+- tapOn: '^首页, tab, 1 of 5$'
+- extendedWaitUntil:
+    visible: '^推荐$'
+    timeout: 10000
+- tapOn: '^打开创建菜单$'
+- extendedWaitUntil:
+    visible: '^创建网球日记$'
+    timeout: 8000
+- tapOn: '^创建网球日记$'
+- extendedWaitUntil:
+    visible: '^先选择这次记录的类型$'
+    timeout: 8000
+- assertVisible: '^记录练习，.+$'
+- assertVisible: '^记录比赛，.+$'
+- assertVisible: '^记录课程，.+$'
+- takeScreenshot: agent-journal-all-candidates

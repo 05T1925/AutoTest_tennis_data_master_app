@@ -12,8 +12,11 @@ flow=maestro/ios-guest-smoke.yaml
 if [[ $# == 3 && $2 == --expo-go ]]; then
   mode=expo-go
   flow=maestro/ios-expo-go.yaml
+elif [[ $# == 3 && $2 == --journal-agent-prepare ]]; then
+  mode=expo-go
+  flow=maestro/ios-agent-journal-prepare.yaml
 elif [[ $# != 1 ]]; then
-  fail 'Expected a checkout and optional --expo-go port.'
+  fail 'Expected a checkout and optional --expo-go or --journal-agent-prepare port.'
 fi
 
 [[ -x "$app_repo/app/node_modules/.bin/expo" ]] || fail 'Run npm ci --prefix app first.'

@@ -1,0 +1,20 @@
+appId: host.exp.Exponent
+name: Delete the run-scoped Activity from the authenticated profile
+---
+- assertVisible: '^编辑资料$'
+- assertVisible: '^AutoTest private practice ${MAESTRO_RUN_ID}$'
+- assertVisible:
+    id: '^profile.activity.delete$'
+- tapOn:
+    id: '^profile.activity.delete$'
+- extendedWaitUntil:
+    visible: '^删除日记$'
+    timeout: 8000
+- assertVisible: '^取消$'
+- assertVisible: '^删除$'
+- tapOn: '^删除$'
+- extendedWaitUntil:
+    visible: '^编辑资料$'
+    timeout: 15000
+- assertNotVisible: '^AutoTest private practice ${MAESTRO_RUN_ID}$'
+- takeScreenshot: activity-delete-result
