@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -19,6 +20,17 @@ DEVICE = '00000000-0000-4000-8000-000000000003'
 def tree(*nodes):
     return {'attributes': {'enabled': 'true'}, 'children': [
         {'attributes': {'accessibilityText': label, 'enabled': enabled}} for label, enabled in nodes]}
+
+
+def journal(*nodes):
+    return tree(('先选择这次记录的类型', 'true'), *nodes)
+
+
+def mock_maestro(command, *, device=DEVICE, flow=None, **kwargs):
+    output = Path(command[command.index('--output') + 1])
+    output.write_text(f'<testsuite tests="1" device="Guest - iOS - {device}">'
+                      f'<testcase file="{flow or command[-1]}" status="SUCCESS"/></testsuite>')
+    return subprocess.CompletedProcess(command, 0, b'1/1 Flow Passed', b'')
 
 
 class AgentCliStepTest(unittest.TestCase):
@@ -53,8 +65,7 @@ class AgentCliStepTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             stdout = b"1/1 Flow Passed"
-            completed = __import__('subprocess').CompletedProcess(['maestro'], 0, stdout, b'')
-            with patch.object(agent.subprocess, 'run', return_value=completed) as run:
+            with patch.object(agent.subprocess, 'run', side_effect=mock_maestro) as run:
                 agent.wait_for_home_page(DEVICE, root, {'MAESTRO_BIN': 'maestro'})
             command = run.call_args.args[0]
             self.assertIn('--format', command)
@@ -63,6 +74,20 @@ class AgentCliStepTest(unittest.TestCase):
             self.assertIn('timeout: 90000', flow)
             self.assertIn("assertNotVisible: '^Bottom Sheet$'", flow)
             self.assertEqual(root.joinpath('startup-home.maestro.log').read_bytes(), stdout)
+
+    def test_tap_requires_one_junit_case_for_this_flow_and_device(self):
+        for error in ('missing', 'wrong_device', 'wrong_flow'):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
+                def simulated(command, **kwargs):
+                    if error == 'missing':
+                        return subprocess.CompletedProcess(command, 0, b'', b'')
+                    return mock_maestro(command, device='other' if error == 'wrong_device' else DEVICE,
+                                        flow='previous-step.yaml' if error == 'wrong_flow' else None)
+
+                with patch.object(agent.subprocess, 'run', side_effect=simulated) as call:
+                    with self.assertRaisesRegex(agent.AgentStepError, 'junit'):
+                        agent._run_single_tap(DEVICE, '先看看', {}, Path(directory) / 'cancel')
+                call.assert_called_once()
 
     def test_startup_timeout_is_retained_and_never_retried(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -154,7 +179,7 @@ class AgentCliStepTest(unittest.TestCase):
         self.assertEqual(agent.classify(tree()), 'empty_tree')
 
     def test_journal_selected_candidate_controls_actual_tap_and_verifier(self):
-        page = tree(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'), ('记录课程，保存课程日记', 'true'))
+        page = journal(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'), ('记录课程，保存课程日记', 'true'))
         modal = tree((agent.JOURNAL_DIALOG_TITLE, 'true'), ('记录比赛需要登录后继续', 'true'), ('先看看', 'true'))
         restored = page
         pages = [page, page, modal, modal, restored]
@@ -247,6 +272,7 @@ class AgentCliStepTest(unittest.TestCase):
                 return raw, page
             with contextlib.ExitStack() as stack:
                 stack.enter_context(patch.object(agent, 'preflight'))
+                stack.enter_context(patch.object(agent, 'capture_screenshot'))
                 stack.enter_context(patch.object(agent, 'capture_hierarchy', side_effect=capture))
                 stack.enter_context(patch.object(agent, '_run_single_tap', side_effect=lambda *args: taps.append(args)))
                 stack.enter_context(patch.object(agent, 'read_decision', return_value={'request_id': 'wrong'}))
@@ -258,14 +284,14 @@ class AgentCliStepTest(unittest.TestCase):
         self.assertEqual(transcript[-1]['failure'], 'decision_identity_mismatch')
 
     def test_each_journal_goal_selects_and_verifies_its_visible_candidate(self):
-        page = tree(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
+        page = journal(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
                     ('记录课程，保存课程日记', 'true'))
         for goal, expected in agent.JOURNAL_GOALS.items():
             with self.subTest(goal=goal), tempfile.TemporaryDirectory() as directory:
                 artifact = Path(directory) / 'run'
                 gate = tree((agent.JOURNAL_DIALOG_TITLE, 'true'), (agent.JOURNAL_GATE[expected], 'true'), ('先看看', 'true'))
                 pages = [page, page, gate, gate, page]
-                cursor, taps = {'value': 0}, []
+                cursor = {'value': 0}
                 def capture(device, path, env):
                     current = pages[cursor['value']]
                     cursor['value'] += 1
@@ -284,17 +310,30 @@ class AgentCliStepTest(unittest.TestCase):
                     stack.enter_context(patch.object(agent, 'capture_hierarchy', side_effect=capture))
                     stack.enter_context(patch.object(agent, 'capture_screenshot'))
                     stack.enter_context(patch.object(agent, 'read_decision', side_effect=lambda **_: decision()))
-                    stack.enter_context(patch.object(agent, '_run_single_tap', side_effect=lambda d, label, *a, **k: taps.append(label) or {'return_code': 0, 'label': label}))
+                    cli = stack.enter_context(patch.object(agent.subprocess, 'run', side_effect=mock_maestro))
                     stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                     code = agent.run_interactive(DEVICE, artifact, {}, task='journal', goal=goal)
                 events = [json.loads(line) for line in (artifact / 'transcript.jsonl').read_text().splitlines()]
                 self.assertEqual(code, 0, events)
-                self.assertTrue(taps[0].startswith(expected))
-                self.assertEqual(taps[1], '先看看')
+                self.assertEqual(cli.call_count, 2)
+                events_by_action = [item for item in events if item['type'] == 'action_dispatched']
+                actions = [item['action'] for item in events_by_action]
+                self.assertTrue(actions[0]['label'].startswith(expected))
+                self.assertEqual(actions[1]['label'], '先看看')
+                self.assertEqual([item['junit'] for item in actions], ['step-001.junit.xml', 'step-002-cancel.junit.xml'])
+                for action in actions:
+                    self.assertTrue((artifact / action['junit']).is_file())
+                    self.assertRegex(action['junit_sha256'], r'^[0-9a-f]{64}$')
+                    self.assertRegex(action['flow_sha256'], r'^[0-9a-f]{64}$')
+                decision_event = next(item for item in events if item['type'] == 'decision')
+                self.assertEqual(decision_event['device_id'], DEVICE)
+                self.assertEqual(decision_event['goal'], goal)
+                self.assertEqual(events[0]['observation_id'], decision_event['observation_id'])
+                self.assertEqual(events[0]['run_id'], decision_event['run_id'])
                 self.assertTrue(next(item for item in events if item['type'] == 'journal_verification')['assertion'])
 
     def test_missing_journal_category_is_rejected_before_decision_or_tap(self):
-        page = tree(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
+        page = journal(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
                     ('记录比赛，保存另一个比赛日记', 'true'))
         pages, cursor, taps = [page], {'value': 0}, []
         with tempfile.TemporaryDirectory() as directory:
@@ -320,7 +359,7 @@ class AgentCliStepTest(unittest.TestCase):
         self.assertEqual(events[-1]['failure'], 'candidate_set_missing_ambiguous_or_disabled')
 
     def test_wrong_journal_candidate_is_not_reselected(self):
-        page = tree(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
+        page = journal(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
                     ('记录课程，保存课程日记', 'true'))
         gate = tree((agent.JOURNAL_DIALOG_TITLE, 'true'), (agent.JOURNAL_GATE['记录比赛'], 'true'), ('先看看', 'true'))
         pages, cursor = [page, page, gate], {'value': 0}
@@ -355,7 +394,7 @@ class AgentCliStepTest(unittest.TestCase):
         self.assertEqual(events[-1]['failure'], 'selection_or_login_gate_mismatch')
 
     def test_match_goal_with_practice_gate_fails_before_cancel(self):
-        page = tree(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
+        page = journal(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
                     ('记录课程，保存课程日记', 'true'))
         gate = tree((agent.JOURNAL_DIALOG_TITLE, 'true'),
                     (agent.JOURNAL_GATE['记录练习'], 'true'), ('先看看', 'true'))
@@ -388,11 +427,11 @@ class AgentCliStepTest(unittest.TestCase):
         self.assertEqual(events[-1]['failure'], 'selection_or_login_gate_mismatch')
 
     def test_cancel_restore_with_one_candidate_fails_and_keeps_two_actions(self):
-        page = tree(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
+        page = journal(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
                     ('记录课程，保存课程日记', 'true'))
         gate = tree((agent.JOURNAL_DIALOG_TITLE, 'true'),
                     (agent.JOURNAL_GATE['记录比赛'], 'true'), ('先看看', 'true'))
-        restored = tree(('记录练习，保存练习日记', 'true'))
+        restored = journal(('记录练习，保存练习日记', 'true'))
         pages, cursor, taps = [page, page, gate, gate, restored], {'value': 0}, []
         with tempfile.TemporaryDirectory() as directory:
             artifact = Path(directory) / 'run'
@@ -424,7 +463,7 @@ class AgentCliStepTest(unittest.TestCase):
         self.assertEqual([item['action_number'] for item in events if item['type'] == 'action_intent'], [1, 2])
 
     def test_cancel_fresh_observation_from_old_page_is_rejected_before_cancel(self):
-        page = tree(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
+        page = journal(('记录练习，保存练习日记', 'true'), ('记录比赛，保存比赛日记', 'true'),
                     ('记录课程，保存课程日记', 'true'))
         gate = tree((agent.JOURNAL_DIALOG_TITLE, 'true'),
                     (agent.JOURNAL_GATE['记录比赛'], 'true'), ('先看看', 'true'))
@@ -478,6 +517,7 @@ class AgentCliStepTest(unittest.TestCase):
                         'candidate': choice['index'], 'label': choice['label']}
             with contextlib.ExitStack() as stack:
                 stack.enter_context(patch.object(agent, 'preflight'))
+                stack.enter_context(patch.object(agent, 'capture_screenshot'))
                 stack.enter_context(patch.object(agent, 'capture_hierarchy', side_effect=capture))
                 stack.enter_context(patch.object(agent, 'read_decision', side_effect=lambda **_: decision()))
                 stack.enter_context(patch.object(agent, '_run_single_tap', side_effect=lambda *args: taps.append(args)))
@@ -501,6 +541,41 @@ class AgentCliStepTest(unittest.TestCase):
         observation = agent.observe(overlaid, device=DEVICE, run_id='run', path=Path('tree.json'))
         self.assertEqual(observation['anchor'], 'host_overlay')
         self.assertEqual(observation['candidate_count'], 0)
+
+    def test_journal_overlay_missing_anchor_and_wrong_page_reject_all_three_labels(self):
+        choices = [(label + '，保存日记', 'true') for label in agent.JOURNAL_LABELS]
+        pages = [journal(('Bottom Sheet', 'true'), *choices), journal((agent.MESSAGE_MARKER, 'true'), *choices),
+                 tree(*choices)]
+        for page in pages:
+            with self.subTest(page=page), tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
+                stack.enter_context(patch.object(agent, 'preflight'))
+                stack.enter_context(patch.object(agent, 'capture_hierarchy', return_value=(b'', page)))
+                stack.enter_context(patch.object(agent, 'capture_screenshot'))
+                decision = stack.enter_context(patch.object(agent, 'read_decision', return_value={}))
+                tap = stack.enter_context(patch.object(agent, '_run_single_tap'))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                artifact = Path(directory) / 'run'
+                self.assertEqual(agent.run_interactive(DEVICE, artifact, {}, task='journal', goal='practice'), 1)
+                decision.assert_not_called()
+                tap.assert_not_called()
+
+    def test_journal_accepts_duplicate_parent_and_child_heading_but_counts_actual_buttons(self):
+        choices = [(label + '，保存日记', 'true') for label in agent.JOURNAL_LABELS]
+        page = journal(*choices)
+        page['children'][0]['children'] = [{'attributes': dict(page['children'][0]['attributes'])}]
+        observed = agent.observe(page, device=DEVICE, run_id='run', path=Path('tree.json'), task='journal', goal='lesson')
+        self.assertEqual(observed['anchor'], 'journal_options')
+        self.assertEqual(observed['candidate_count'], 3)
+
+    def test_journal_decision_rejects_an_old_observation_even_on_same_page(self):
+        choices = [(label + '，保存日记', 'true') for label in agent.JOURNAL_LABELS]
+        args = dict(device=DEVICE, run_id='abcdef123456', path=Path('page.json'), task='journal', goal='practice')
+        old = agent.observe(journal(*choices), **args)
+        new = agent.observe(journal(*choices), **args)
+        decision = {key: old[key] for key in ('observation_id', 'run_id', 'device_id', 'page_fingerprint')}
+        decision.update(request_id='request', candidate=0, label=old['candidates'][0]['label'])
+        with self.assertRaisesRegex(agent.AgentStepError, 'decision_identity_mismatch'):
+            agent.validate_decision(decision, new, 'request', DEVICE)
 
 
 if __name__ == '__main__':

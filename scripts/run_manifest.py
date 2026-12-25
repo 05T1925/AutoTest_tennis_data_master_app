@@ -141,32 +141,40 @@ def _validate_stage_junit(path: Path, stage: str, record: dict[str, Any]) -> Non
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
                 and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size <= 1024 * 1024,
                 f"Stage {stage} JUnit must be private and bounded.")
-        root = ET.fromstring(path.read_bytes())
-    except (OSError, ET.ParseError):
+        content = path.read_bytes()
+    except OSError:
         raise ManifestError(f"Stage {stage} JUnit is missing or corrupt.") from None
-    suites = [root] if root.tag == "testsuite" else list(root.findall("testsuite")) if root.tag == "testsuites" else []
-    cases = [case for suite in suites for case in suite.findall("testcase")]
-    require(len(suites) > 0 and len(cases) == 1, f"Stage {stage} JUnit must contain one testcase.")
-    for suite in suites:
-        try:
-            declared = int(suite.get("tests", "-1"))
-            failures = int(suite.get("failures", "0"))
-            errors = int(suite.get("errors", "0"))
-            skipped = int(suite.get("skipped", "0"))
-        except ValueError:
-            raise ManifestError(f"Stage {stage} JUnit has invalid counts.") from None
-        require(declared == len(suite.findall("testcase")) and declared == 1
-                and failures == errors == skipped == 0,
-                f"Stage {stage} JUnit is not a successful single case.")
-    case = cases[0]
+    validate_junit_case(content, stage, f"maestro/message/{stage}.yaml")
+
+
+def validate_junit_case(content: bytes, stage: str, flow: str, *, device: str | None = None,
+                        passed: bool = True) -> None:
+    """Validate the precise Maestro case, including a retained failed attempt."""
+    try:
+        root = ET.fromstring(content)
+    except ET.ParseError:
+        raise ManifestError(f"Stage {stage} JUnit is corrupt.") from None
+    suites = list(root.iter("testsuite"))
+    cases = list(root.iter("testcase"))
+    require(root.tag in {"testsuite", "testsuites"} and len(suites) == len(cases) == 1
+            and suites[0].find("testcase") is cases[0], f"Stage {stage} JUnit must contain one testcase.")
+    suite, case = suites[0], cases[0]
+    if device is not None:
+        require(suite.get("device", "").endswith(" - " + device), f"Stage {stage} JUnit device mismatch.")
+    try:
+        counts = tuple(int(suite.get(key, "0")) for key in ("tests", "failures", "errors", "skipped"))
+    except ValueError:
+        raise ManifestError(f"Stage {stage} JUnit has invalid counts.") from None
+    require(counts == (1, int(not passed), 0, 0), f"Stage {stage} JUnit count mismatch.")
     actual_file = case.get("file", "").replace("\\", "/")
-    require(actual_file == f"maestro/message/{stage}.yaml"
-            or actual_file.endswith(f"/maestro/message/{stage}.yaml"),
+    expected_flow = Path(__file__).resolve().parents[1] / flow
+    exact_flow = (actual_file == Path(flow).as_posix()
+                  or Path(actual_file).is_absolute() and Path(actual_file).resolve() == expected_flow.resolve())
+    require(".." not in Path(actual_file).parts and exact_flow,
             f"Stage {stage} JUnit flow identity does not match.")
-    require(case.get("status", "").upper() == "SUCCESS"
-            and case.find("failure") is None and case.find("error") is None
-            and case.find("skipped") is None,
-            f"Stage {stage} JUnit testcase is not successful.")
+    failures = [node.tag for node in case.iter() if node.tag in {"failure", "error", "skipped"}]
+    require(case.get("status", "").upper() == ("SUCCESS" if passed else "ERROR")
+            and failures == ([] if passed else ["failure"]), f"Stage {stage} JUnit outcome mismatch.")
 
 
 def _validate_run_evidence(root: Path, manifest: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:

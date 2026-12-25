@@ -18,6 +18,7 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.device_lock import DeviceBusy, claim_devices, device_fds, validate as validate_device
+from scripts.run_manifest import ManifestError, validate_junit_case
 DEFAULT_FLOW_APP_ID = "host.exp.Exponent"
 FOLLOW_MARKER = "关注内容需要登录"
 MESSAGE_MARKER = "登录后可以查看通知、私信和好友消息请求。"
@@ -30,6 +31,7 @@ JOURNAL_GATE = {"记录练习": "记录练习需要登录后继续", "记录比�
                 "记录课程": "记录课程需要登录后继续"}
 JOURNAL_CATEGORIES = frozenset(JOURNAL_LABELS)
 JOURNAL_DIALOG_TITLE = "需要登录"
+JOURNAL_OPTIONS_TITLE = "先选择这次记录的类型"
 
 
 def journal_category(text):
@@ -83,7 +85,8 @@ def classify(tree):
         return "login"
     if FOLLOW_MARKER in texts:
         return "follow_gate"
-    if any(text.startswith(JOURNAL_LABELS) for text in texts):
+    # XCTest can expose the same heading on both a Text node and its parent.
+    if JOURNAL_OPTIONS_TITLE in texts and any(journal_category(text) for text in texts):
         return "journal_options"
     if "推荐" in texts and "关注" in texts and "附近" in texts:
         return "home_feed"
@@ -109,7 +112,7 @@ def observe(tree, *, device, run_id, path, observation_number=0, task="navigatio
     choices = candidates(tree, state, run_id=run_id, observation_number=observation_number, task=task)
     landmarks = {FOLLOW_MARKER, MESSAGE_MARKER, LOGIN_TITLE, "需要登录", "先看看",
                  FOLLOW_ACTION, CLOSE_ACTION, "推荐", "关注", "附近", "打开创建菜单",
-                 "创建网球日记", "首页, tab, 1 of 5", "训练, tab, 2 of 5",
+                 "创建网球日记", JOURNAL_OPTIONS_TITLE, "首页, tab, 1 of 5", "训练, tab, 2 of 5",
                  "消息, tab, 4 of 5", "我的, tab, 5 of 5", *JOURNAL_LABELS,
                  *JOURNAL_GATE.values()}
     stable = [{"path": item["path"], "label": item["label"], "enabled": item["enabled"]}
@@ -215,21 +218,40 @@ def capture_screenshot(device, output, env, timeout=60):
     os.chmod(output, 0o600)
 
 
+def _validate_step_junit(junit, flow, device):
+    # Maestro may report the file relative to its working directory even for absolute CLI arguments.
+    expected = flow.relative_to(ROOT) if flow.is_relative_to(ROOT) else flow
+    try:
+        if junit.is_symlink() or not junit.is_file() or junit.stat().st_size > 1024 * 1024:
+            raise AgentStepError("step_junit_missing_or_invalid")
+        os.chmod(junit, 0o600)
+        content = junit.read_bytes()
+        validate_junit_case(content, flow.stem, str(expected), device=device)
+    except (OSError, ManifestError) as error:
+        raise AgentStepError("step_junit_missing_or_invalid") from error
+    return hashlib.sha256(content).hexdigest()
+
+
 def _run_single_tap(device, label, env, output, timeout=None):
     timeout = hierarchy_timeout_seconds(env) if timeout is None else timeout
     flow = output.with_suffix(".yaml")
-    flow.write_text(f"appId: {DEFAULT_FLOW_APP_ID}\n---\n- tapOn: '^{re.escape(label)}$'\n", encoding="utf-8")
+    junit = output.with_suffix(".junit.xml")
+    selector = json.dumps(f"^{re.escape(label)}$", ensure_ascii=False)
+    flow.write_text(f"appId: {DEFAULT_FLOW_APP_ID}\n---\n- tapOn: {selector}\n", encoding="utf-8")
     os.chmod(flow, 0o600)
     try:
         result = subprocess.run([_maestro(env), "test", "--device", device, "--debug-output", str(output.parent / "debug"),
-                                 "--flatten-debug-output", "--test-output-dir", str(output.parent / "screenshots"), str(flow)],
+                                 "--flatten-debug-output", "--test-output-dir", str(output.parent / "screenshots"),
+                                 "--format", "junit", "--output", str(junit), str(flow)],
                                 cwd=ROOT, env=env, capture_output=True, timeout=timeout, pass_fds=device_fds())
     except subprocess.TimeoutExpired:
         raise AgentStepError("tap_timeout") from None
     output.with_suffix(".maestro.log").write_bytes((result.stdout + result.stderr)[-32768:])
     if result.returncode:
         raise AgentStepError("tap_failed")
-    return {"return_code": result.returncode, "label": label}
+    return {"return_code": result.returncode, "label": label,
+            "flow": flow.name, "flow_sha256": hashlib.sha256(flow.read_bytes()).hexdigest(),
+            "junit": junit.name, "junit_sha256": _validate_step_junit(junit, flow, device)}
 
 
 def wait_for_home_page(device, artifacts, env):
@@ -258,6 +280,7 @@ def wait_for_home_page(device, artifacts, env):
     os.chmod(log, 0o600)
     if result.returncode != 0:
         raise AgentStepError("home_startup_not_ready")
+    _validate_step_junit(output, flow, device)
 
 
 def read_decision(timeout=120, stream=None):
@@ -332,6 +355,9 @@ def run_interactive(device, artifacts, env, *, task="navigation", goal=None):
     def event(value):
         value.setdefault("request_id", request_id)
         value.setdefault("run_id", run_id)
+        value.setdefault("device_id", device)
+        value.setdefault("task", task)
+        value.setdefault("goal", goal)
         value.setdefault("at", now())
         with transcript.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(value, ensure_ascii=False) + "\n")
@@ -505,9 +531,10 @@ def run_interactive(device, artifacts, env, *, task="navigation", goal=None):
         after_labels = [item["label"] for item in labels(after_tree)]
         gate_visible = set(after_labels).intersection(JOURNAL_GATE.values()) == {target_gate}
         login_title_visible = JOURNAL_DIALOG_TITLE in after_labels
-        passed = (journal_category(selected["label"]) == expected_label
-                  and gate_visible and login_title_visible and after["anchor"] == "login")
+        correct = journal_category(selected["label"]) == expected_label
+        passed = correct and gate_visible and login_title_visible and after["anchor"] == "login"
         event({"type": "journal_verification", "goal": goal, "selected_label": selected["label"],
+               "first_choice_correct": correct, "error_clicks": int(not correct),
                "expected_label": expected_label, "expected_gate": target_gate,
                "expected_title": JOURNAL_DIALOG_TITLE, "actions_dispatched": dispatched,
                "gate_visible": gate_visible, "login_title_visible": login_title_visible,
