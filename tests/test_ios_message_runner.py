@@ -136,6 +136,35 @@ class IosMessageRunnerTest(unittest.TestCase):
             with self.assertRaisesRegex(FixtureError, "temporary directory"):
                 check_cleanup("private", "local", self.fixture["run_id"], self.root)
 
+    def test_cleanup_receipt_binds_scope_and_arrival_digest(self):
+        import mobile_message_fixture as fixture_module
+        from mobile_message_fixture import check_cleanup
+
+        module_file = self.root / "AutoTest/adapters/tennis_backend/mobile_message_fixture.py"
+        module_file.parent.mkdir(parents=True)
+        module_file.touch()
+        lifecycle = self.root / "AutoTest/artifacts/backend/fixture-lifecycle" / self.fixture["run_id"]
+        lifecycle.mkdir(parents=True)
+        scope = fixture_module.cleanup_scope_sha256(self.fixture["run_id"], self.fixture["schema"],
+                                                    self.fixture["database"])
+        log = lifecycle / "fixture.log"
+        log.write_text(json.dumps({
+            "run_id": self.fixture["run_id"], "schema": self.fixture["schema"],
+            "database": self.fixture["database"], "stage": "prepared",
+            "cleanup_scope_sha256": scope,
+        }) + "\n")
+        log.chmod(0o600)
+        arrivals = lifecycle / "message-posts.jsonl"
+        arrivals.write_text(json.dumps({"run_id": self.fixture["run_id"], "stage": "message_post"}) + "\n")
+        arrivals.chmod(0o600)
+        with patch.object(fixture_module, "__file__", str(module_file)), \
+             patch.object(fixture_module, "check_namespace"):
+            receipt = check_cleanup("private", self.fixture["database"], self.fixture["run_id"], self.root)
+        self.assertEqual(receipt["cleanup_scope_sha256"], scope)
+        self.assertEqual(receipt["message_post_count"], 1)
+        self.assertEqual(receipt["message_posts_sha256"],
+                         __import__("hashlib").sha256(arrivals.read_bytes()).hexdigest())
+
     def test_cleanup_receipt_writer_uses_private_mode_and_refuses_symlinks(self):
         from mobile_message_fixture import FixtureError, write_private_json
 

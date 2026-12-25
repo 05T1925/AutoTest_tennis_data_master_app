@@ -26,6 +26,7 @@ DEFAULT_ROOT = ROOT / "artifacts/ios-run"
 ACTIVITY_STAGES = ("activity-prepare", "activity-save-detail", "activity-open-profile",
                    "activity-profile-login", "activity-open-training", "activity-delete")
 MESSAGE_STAGES = ("message-b-ready", "message-b-receive")
+SINGLE_RUN_VERSION = 2
 
 
 class Incomplete(ManifestError):
@@ -73,6 +74,18 @@ def validate_unread_ui(stage: str, tree, run_id: str) -> dict:
 def _match(obj, label, **expected):
     for key, value in expected.items():
         require(key in obj and type(obj[key]) is type(value) and obj[key] == value, f"{label}: {key} mismatch.")
+
+
+def single_run_version(manifest):
+    version = manifest.get("single_run_version")
+    require(type(version) is int and version in (1, SINGLE_RUN_VERSION), "Unsupported single run version.")
+    return version
+
+
+def cleanup_scope(prepared):
+    value = prepared.get("cleanup_scope_sha256")
+    require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value), "Missing fixture cleanup scope.")
+    return value
 
 
 def _read(path: Path, limit=1024 * 1024) -> bytes:
@@ -126,9 +139,8 @@ class Archive:
         self.evidence = self.manifest["evidence"]
         self.index = self.evidence.get("files", {})
         self.current = "single_run_version" in self.manifest
-        if self.current:
-            _match(self.manifest, "Single run", single_run_version=1)
-        else:
+        self.version = single_run_version(self.manifest) if self.current else 0
+        if not self.current:
             report["warnings"].append("Legacy run: no per-attempt source hashes, full role mapping or original file digests.")
 
     def path(self, ref, *, external=False):
@@ -215,6 +227,7 @@ class Checks:
         self.identity = {"run_id": self.run_id, "schema": "test_mobile_" + self.run_id}
         self.task = self.m.get("task")
         self.folders = {}
+        self.cleanup_receipt = None
 
     def identity_checks(self):
         m = self.m
@@ -297,7 +310,7 @@ class Checks:
                             device=self.device["device"], passed=passed)
         return Path(flow).name
 
-    def stages(self):
+    def verify_attempts(self):
         junit, attempts = [], set()
         allowed = {ACTIVITY: ACTIVITY_STAGES, UNREAD: UNREAD_STAGES, FOREGROUND: MESSAGE_STAGES}[self.task]
         for entry in self.m["stages"]:
@@ -355,12 +368,18 @@ class Checks:
                 self.report["last_confirmed_stage"] = stage
         expected = [self.archive.path(ref) for ref in self.e["junit"]]
         require(len(junit) == len(set(junit)) and sorted(junit) == sorted(expected), "Incomplete JUnit index.")
-        sequence = [item["stage"] for item in self.m["stages"] if item["status"] == "passed"]
+        return [item["stage"] for item in self.m["stages"] if item["status"] == "passed"]
+
+    def stages(self):
+        sequence = self.verify_attempts()
+        allowed = {ACTIVITY: ACTIVITY_STAGES, UNREAD: UNREAD_STAGES, FOREGROUND: MESSAGE_STAGES}[self.task]
         if self.task == ACTIVITY:
-            if sequence[:1] == ["activity-prepare"]:
-                sequence = sequence[1:]
-            if sequence[:1] == ["activity-save-detail"]:
-                sequence = sequence[1:]
+            if self.m.get("reused_save"):
+                require(not any(item["stage"] in ACTIVITY_STAGES[:2] for item in self.m["stages"]),
+                        "Reused saves cannot repeat preparation or saving.")
+            else:
+                require(sequence[:2] == ["activity-prepare", "activity-save-detail"], "Incomplete Activity creation.")
+                sequence = sequence[2:]
             require(sequence[:-2] in (["activity-open-profile"], ["activity-profile-login"],
                                       ["activity-open-profile", "activity-profile-login"])
                     and sequence[-2:] == ["activity-open-training", "activity-delete"], "Incomplete Activity path.")
@@ -411,9 +430,22 @@ class Checks:
         self.report["database"] = "passed"
 
     def message_arrivals(self):
-        raw = self.archive.read("message-posts.jsonl")
+        raw = b""
+        if self.task != ACTIVITY or "message-posts.jsonl" in self.archive.index:
+            raw = self.archive.read("message-posts.jsonl")
         arrivals = [json.loads(line) for line in raw.splitlines()]
         self.report["message_posts"] = len(arrivals)
+        if self.archive.version >= 2 and self.cleanup_receipt is not None:
+            # The first snapshot can predate a late delivery. Preserve it and report the final count.
+            count = self.cleanup_receipt.get("message_post_count")
+            require(type(count) is int and count >= 0, "Final POST count missing.")
+            self.report["message_posts"] = count
+            _match(self.cleanup_receipt, "Final POST history",
+                   message_posts_sha256=hashlib.sha256(raw).hexdigest())
+            require(count == len(arrivals), "POST history changed after collection.")
+        if self.task == ACTIVITY:
+            require(not arrivals, "Unexpected message POST in Activity run.")
+            return
         require(raw.endswith(b"\n") and arrivals == [{"stage": "message_post", "run_id": self.run_id,
                 "conversation_id": self.fixture["conversation_id"]}], "Expected exactly one fixture message POST.")
 
@@ -526,7 +558,29 @@ class Checks:
         require(self.archive.path(ref) == self.archive.folder / "cleanup.json", "Incorrect cleanup location.")
         receipt = self.archive.read_json(ref)
         _match(receipt, "Cleanup", **self.identity, schema_absent=True, fixture_files_absent=True)
+        if self.archive.version >= 2:
+            prepared = json.loads(self.archive.read(self.e["fixture_log"], external=True).splitlines()[0])
+            _match(prepared, "Prepared fixture", **self.identity, stage="prepared")
+            _match(receipt, "Cleanup", cleanup_scope_sha256=cleanup_scope(prepared))
+        self.cleanup_receipt = receipt
         self.report["cleanup"] = "passed"
+        if self.archive.current and "cleanup.json" not in self.archive.index:
+            raise Incomplete("Cleanup receipt pending collection.")
+
+
+def verify_activity_preparation(path, run_id):
+    """Check persisted preparation evidence under the recorder lock before allowing a save."""
+    report = {"files": {}, "warnings": [], "attempts": []}
+    archive = Archive(path, path.parent.parent, run_id, report)
+    manifest = archive.manifest
+    stages = manifest["stages"]
+    require(not manifest.get("reused_save") and not manifest.get("creation") and stages
+            and stages[-1]["status"] == "passed" and all(item["stage"] == "activity-prepare" for item in stages),
+            "Saving requires successful preparation of a new Activity.")
+    checks = Checks(archive, report)
+    checks.identity_checks()
+    checks.fixture_log()
+    require(checks.verify_attempts() == ["activity-prepare"], "Ambiguous Activity preparation.")
 
 
 def inspect_run(run_id: str, *, root: Path | None = None, manifest_path: Path | None = None) -> dict:
@@ -573,12 +627,12 @@ def inspect_run(run_id: str, *, root: Path | None = None, manifest_path: Path | 
         return report
     check("fixture", checks.fixture_log)
     stages_ok = check("attempts", checks.stages)
+    if archive.version >= 2 or (archive.current and checks.task != ACTIVITY):
+        check("arrivals", checks.message_arrivals)
     if checks.task == ACTIVITY:
         if stages_ok and check("ui", checks.activity):
             report["ui"] = "passed"
     else:
-        if archive.current:
-            check("arrivals", checks.message_arrivals)
         if check("message", checks.message):
             check("api", checks.message_api)
             check("database", checks.message_db)

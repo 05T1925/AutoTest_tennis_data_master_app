@@ -226,3 +226,9 @@ Apple XCUIElement 同时提供等待出现、消失及属性变化的接口。Ma
 - 公司 KStack 文档：链接要求公司 SSO；当前无可读取的正文，不列为已核验技术来源。
 
 Mobile Mirror 的可登记执行入口进一步确认了五个适合转化到 AutoTest 的约束。catalog revision 防止项目变化后继续使用旧流程，requestId 幂等防止宿主重试导致设备重复动作，设备 owner 防止两个执行器同时控制同一台设备，fresh observation 防止陈旧 nodeId 被重新解释，accepted 与最终 verdict 分离防止把受理当成通过。AutoTest 已有设备文件锁、失败不自动重发、独立 verifier 和 cleanup 回读，下一步把其余约束集中到 AI MCP 执行规范，不引入第二个设备 runner。
+
+## 2026-12-26 实际材料回看与验证结果
+
+继续检查了本机可读的公司 checkout：/Users/lwt/Desktop/kwai-mobile-mirror（feat/run-failure-followups，60401bec21b1）、/Users/lwt/Desktop/merchant-ai（merchant/wwh/feat/ks-summary，4644bc1a4309）、/Users/lwt/Desktop/ios-client（fix/gulu-widget-settings-preview，1fe57766de41）和 /Users/lwt/Desktop/android-client（fix/gulu-widget-settings-preview，42da291ad527）。读取路径与证据类型见上方 2026-12-25 表格。本轮借鉴的是文档与源码中页面/行归属、请求幂等、失败恢复、资源 ID 和测试分层机制，没有运行公司项目设备流程，也没有复制内部实现或配置到 AutoTest。KStack 正文仍受 SSO 限制，不推断内容。公开依据限官方 Maestro、React Native 文档/源码，实机结论仍以本仓库私有 Simulator 收据为准。
+
+本轮 AutoTest 增量为跨窗口消息 intent 防重、v2 单 run 证据归集及恢复核验、Activity 阶段顺序约束、最终 fixture POST 历史摘要绑定和 cleanup scope 核验。真实设备 Activity 列表回看与删除已在 docs/IOS_VALIDATION.md 记录；练习/比赛/课程评测属于脚本化 Agent CLI，未做固定 CLI 配对回放。

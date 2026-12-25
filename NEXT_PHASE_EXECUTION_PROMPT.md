@@ -1,3 +1,15 @@
+# 下一阶段执行提示语 · 消息前台实验与证据恢复
+
+接手时先读 AGENTS.md、README.md、docs/IOS_VALIDATION.md、docs/RESEARCH_AND_NEXT_PHASE.md、docs/AI_MCP_RUNBOOK.md 和 docs/FIXTURE_CONTRACTS.md。核对 AutoTest、产品仓库分支/HEAD/工作区与 AutoTest origin/main。产品 app/app/(tabs)/profile.tsx 和 app/app/create-activity.tsx 的用户改动必须原样保留。
+
+Activity run 72a55e49f70b 已结束并清理，Activity ID 9c463c74-f6c5-42cb-8e0b-4409df5bb9cf 已软删除。不要重发保存或删除。最终 UI、API、数据库 verifier 与 cleanup 结果均通过，证据位于 artifacts/next-phase/after-6a00baa/activity-72a55e49f70b/。练习、比赛、课程的脚本化 Agent CLI 真实决策评测通过，证据位于 artifacts/next-phase/after-6a00baa/guest-fixture/；固定 Maestro CLI 配对回放仍未执行。
+
+先审查本轮 AutoTest 代码改动和新增替身覆盖，重点验证跨进程防重在 fixture、intent 路径和 artifacts 路径变化时仍然有效，最终 POST 历史与 cleanup receipt 绑定可靠，并确认既有 v1 manifest 可读。随后完成全量单测、Python/Bash/Node 静态检查、Maestro YAML syntax 检查及适用产品静态检查。若现场仍允许，再使用全新 run 和 fixture 做单 Simulator 消息前台实验。POST 前原子发布不可覆盖 intent；先按 client ID preflight，再单次 POST，再按 client ID 核验。写入结果未知只读恢复，绝不自动重发。分别核验 sender、conversation、client ID、正文、sent 状态、deleted_at 和唯一 message_id，并分别报告 UI、API、数据库 verifier 与 cleanup。
+
+如需固定 CLI 对照，使用新的独立 run，清楚标注其执行证据类型。Maestro MCP 只在工具实际暴露并成功调用时登记为 MCP。Agent CLI 结果不能替代固定回放。保留失败证据，清理仅限本轮 fixture。最终检查敏感信息与 diff，以 05T1925 noreply 身份在 AutoTest main 小步提交推送，回读远端 SHA 和两仓状态。
+
+---
+
 # 下一轮执行提示语 · iOS 证据恢复与消息前台验收
 
 ## 从 2026-12-25 最后一次验收继续

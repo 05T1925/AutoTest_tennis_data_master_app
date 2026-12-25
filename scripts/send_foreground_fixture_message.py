@@ -310,6 +310,16 @@ def observed_message_id(path: Path, intent: dict) -> str:
     return message_id
 
 
+def require_no_message_arrivals(directory: Path) -> None:
+    # The fixture creates the file on first arrival, before appending the event.
+    # Even an empty file or a dangling link prevents a fresh dispatch.
+    try:
+        (directory / "message-posts.jsonl").lstat()
+    except FileNotFoundError:
+        return
+    raise SendError("prior_message_arrival_requires_recovery")
+
+
 def message_history(fixture: dict, alias: Path, intent: dict, report: dict) -> tuple[Path | None, bool]:
     alias = _require_no_symlink_components(alias)
     if alias.parent.exists():
@@ -338,6 +348,7 @@ def message_history(fixture: dict, alias: Path, intent: dict, report: dict) -> t
         if dispatch.exists() or observation.exists():
             raise SendError("message_evidence_without_intent")
         if not explicit:
+            require_no_message_arrivals(directory)
             return canonical, False
         # A caller brought an older marker to a newly admitted fixture. Bind
         # that prior attempt to this action before any other alias can be used.
@@ -482,6 +493,7 @@ def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = 
     else:
         if intent_path.resolve() != canonical:
             write_intent(intent_path, expected_intent)
+        require_no_message_arrivals(canonical.parent)
         report["send_attempts"] = 1
         try:
             status, response = request(origin, "POST", endpoint, token=token, payload={

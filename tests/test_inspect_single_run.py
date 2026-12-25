@@ -10,6 +10,7 @@ from scripts.inspect_single_run import inspect_run, validate_unread_ui
 from scripts.run_manifest import ManifestError, create_run_manifest
 from scripts.run_single_experiment import RunRecorder
 from scripts.send_foreground_fixture_message import SendError
+from scripts.single_plan import resume
 
 
 RUN = "abcdef123456"
@@ -20,6 +21,7 @@ CONVERSATION = "11111111-1111-1111-1111-111111111111"
 SENDER = "22222222-2222-2222-2222-222222222222"
 OBJECT = "33333333-3333-3333-3333-333333333333"
 RECIPIENT = "44444444-4444-4444-4444-444444444444"
+CLEANUP_SCOPE = "f" * 64
 ARRIVAL = json.dumps({"run_id": RUN, "conversation_id": CONVERSATION, "stage": "message_post"}) + "\n"
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
 METRO = {"bundle_bytes": 100, "bundle_sha256": "d" * 64, "manifest_sha256": "e" * 64,
@@ -426,6 +428,19 @@ class InspectSingleRunTest(unittest.TestCase):
         self.seal()
         self.assertEqual(self.inspect()["status"], "failed")
 
+    def test_saved_activity_without_prepare_is_not_a_complete_new_run(self):
+        self.activity(new=True)
+        self.manifest["stages"].pop(0)
+        self.evidence["junit"].pop(0)
+        self.assertEqual(self.inspect()["status"], "failed")
+
+    def test_v1_cleanup_requires_collection_and_keeps_finalized_history_readable(self):
+        self.unread()
+        self.assertEqual(self.inspect()["status"], "passed")
+        self.evidence["files"].pop("cleanup.json")
+        self.manifest["status"] = "running"
+        self.assertEqual(self.inspect()["status"], "incomplete")
+
     def test_stale_dialog_or_prior_confirmation_is_rejected(self):
         self.activity()
         write(self.prompt / "junit.xml", (self.confirm / "junit.xml").read_bytes())
@@ -434,13 +449,13 @@ class InspectSingleRunTest(unittest.TestCase):
         write(self.confirm / "dialog.json", (self.prompt / "row.json").read_bytes())
         self.assertEqual(self.inspect()["status"], "failed")
 
-    def recorder(self, *, task="message.ios.single.foreground"):
+    def recorder(self, *, task="message.ios.single.foreground", reused_save=None):
         log = self.root / "artifacts/backend/fixture-lifecycle" / RUN / "fixture.log"
         fixture = {**IDENTITY, "database": "tennis_mobile_e2e_test", "platform": "ios", "api_origin": ORIGIN,
                    "fixture_log": str(log), "conversation_id": CONVERSATION, "code": "123456",
                    "accounts": {"A": {"user_id": SENDER, "phone": "12025550101"}, "B": {"user_id": RECIPIENT}}}
         prepared = {key: fixture[key] for key in ("schema", "database", "platform", "api_origin")}
-        events = [{"stage": "prepared", **prepared},
+        events = [{"stage": "prepared", **prepared, "cleanup_scope_sha256": CLEANUP_SCOPE},
                   {"stage": "seeded", "account_count": 2, "conversation_ready": True, "database_health": "ok",
                    "foreground_message": {"protocol": "fixture_intent_v1", "fixture_log": str(log),
                        "sender_user_id": SENDER, "recipient_user_id": RECIPIENT, "conversation_id": CONVERSATION}},
@@ -448,18 +463,58 @@ class InspectSingleRunTest(unittest.TestCase):
         write(log, "".join(json.dumps({"run_id": RUN, **event}) + "\n" for event in events))
         self.lifetime = log.parent
         return RunRecorder.start(self.root / "recorded", task=task, fixture=fixture, device=DEVICE,
-                                 alias="Test", metro=METRO, product_commit="a" * 40, autotest_commit="b" * 40)
+                                 alias="Test", metro=METRO, product_commit="a" * 40, autotest_commit="b" * 40,
+                                 reused_save=reused_save)
 
     def begin(self, recorder, index):
         stage = self.manifest["stages"][index]
         raw = Path(stage["junit"]).parent
         folder = recorder.run_dir / raw.name
-        folder.mkdir(mode=0o700)
+        folder.mkdir(mode=0o700, exist_ok=True)
         receipt = json.loads((raw / "receipt.json").read_text())
         receipt["junit"] = str(folder / "junit.xml")
-        flow = "maestro/message/b-receive.yaml" if index else "maestro/ios-message-b-ready.yaml"
+        flow = f"maestro/ios-{stage['stage']}.yaml"
+        if stage["stage"] == "message-b-receive":
+            flow = "maestro/message/b-receive.yaml"
         metadata = recorder.begin_attempt(stage["stage"], flow, stage_dir=folder, identity=receipt)
         return folder, {**receipt, **metadata}
+
+    def test_recorder_blocks_save_before_or_after_failed_preparation(self):
+        self.activity(new=True)
+        rec = self.recorder(task="activity.profile.review")
+        with self.assertRaises(ManifestError):
+            self.begin(rec, 1)
+        folder, receipt = self.begin(rec, 0)
+        write(folder / "receipt.json", {**receipt, "status": "failed", "reason": "simulator_disconnected"})
+        rec.finish_attempt(receipt["attempt_id"])
+        with self.assertRaises(ManifestError):
+            self.begin(RunRecorder(rec.path), 1)
+        self.assertEqual([entry["status"] for entry in json.loads(rec.path.read_text())["stages"]], ["failed"])
+
+    def test_recorder_rechecks_preparation_before_save(self):
+        self.activity(new=True)
+        rec = self.recorder(task="activity.profile.review")
+        folder, receipt = self.begin(rec, 0)
+        write(folder / "receipt.json", receipt)
+        junit = (self.run / folder.name / "junit.xml").read_bytes()
+        write(folder / "junit.xml", junit)
+        rec.finish_attempt(receipt["attempt_id"])
+        write(folder / "junit.xml", junit + b"\n")
+        with self.assertRaises(ManifestError):
+            self.begin(RunRecorder(rec.path), 1)
+        write(folder / "junit.xml", junit)
+        _, save = self.begin(RunRecorder(rec.path), 1)
+        self.assertEqual(save["stage"], "activity-save-detail")
+
+    def test_reused_activity_only_allows_review(self):
+        self.activity()
+        rec = self.recorder(task="activity.profile.review", reused_save=self.manifest["reused_save"])
+        for stage in ("activity-prepare", "activity-save-detail"):
+            self.stage(stage)
+            with self.assertRaises(ManifestError):
+                self.begin(rec, -1)
+        _, review = self.begin(rec, 0)
+        self.assertEqual(review["stage"], "activity-open-profile")
 
     def test_recorder_persists_started_before_runner_and_recovers_failure_receipt(self):
         self.message()
@@ -482,7 +537,7 @@ class InspectSingleRunTest(unittest.TestCase):
         with self.assertRaises((ManifestError, SendError)):
             self.recorder()
 
-    def test_recorder_reopens_after_cleanup_and_verifies_without_api_recovery(self):
+    def recorded_message(self):
         self.message()
         rec = self.recorder()
         for index, name in enumerate(("empty", "foreground")):
@@ -507,8 +562,47 @@ class InspectSingleRunTest(unittest.TestCase):
                 write(rec.run_dir / "send.json", {**send, "intent": str(rec.run_dir / "intent.json"), "original_dispatch": dispatch})
                 write(rec.run_dir / "database.json", (self.run / self.evidence["verify"]).read_bytes())
                 rec.collect()
+        return rec
+
+    def cleanup_receipt(self, rec, **changes):
+        raw = (self.lifetime / "message-posts.jsonl").read_bytes()
+        write(rec.run_dir / "cleanup.json", {**IDENTITY, "schema_absent": True, "fixture_files_absent": True,
+              "cleanup_scope_sha256": CLEANUP_SCOPE, "message_post_count": len(raw.splitlines()),
+              "message_posts_sha256": hashlib.sha256(raw).hexdigest(), **changes})
+
+    def test_late_duplicate_fails_before_and_after_finalization_without_losing_first_snapshot(self):
+        rec = self.recorded_message()
+        write(self.lifetime / "message-posts.jsonl", ARRIVAL * 2)
+        self.cleanup_receipt(rec)
+        early = inspect_run(RUN, root=self.root, manifest_path=rec.path)
+        self.assertNotEqual(early["status"], "passed")
+        result = RunRecorder(rec.path).finalize()
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["cleanup"], "passed")
+        self.assertEqual(result["message_posts"], 2)
+        self.assertEqual((rec.run_dir / "message-posts.jsonl").read_text(), ARRIVAL)
+        summary = resume(RUN, root=self.root, manifest_path=rec.path)
+        self.assertEqual(summary["archive_status"], "failed")
+        self.assertEqual(summary["message_posts"], 2)
+        self.assertFalse(summary["replay_allowed"])
+
+    def test_cleanup_rejects_different_scope(self):
+        rec = self.recorded_message()
+        self.cleanup_receipt(rec, cleanup_scope_sha256="b" * 64)
+        report = RunRecorder(rec.path).finalize()
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["cleanup"], "failed")
+
+    def test_final_post_digest_checked_even_when_count_is_one(self):
+        rec = self.recorded_message()
+        self.cleanup_receipt(rec, message_posts_sha256="0" * 64)
+        self.assertEqual(RunRecorder(rec.path).finalize()["status"], "failed")
+
+    def test_recorder_reopens_after_cleanup_and_verifies_without_api_recovery(self):
+        rec = self.recorded_message()
         self.assertEqual(rec.finalize()["status"], "incomplete")
-        write(rec.run_dir / "cleanup.json", (self.run / "cleanup.json").read_bytes())
+        self.cleanup_receipt(rec)
+        self.assertEqual(inspect_run(RUN, root=self.root, manifest_path=rec.path)["status"], "incomplete")
         result = RunRecorder(rec.path).finalize()
         self.assertEqual(result["status"], "passed", result["errors"])
         self.assertEqual(result["original_http"], 201)

@@ -259,3 +259,15 @@ Activity 列表 flow 已纠正为 `我的` 页的 ProfileActivityRow 路径。�
 本轮隔离环境使用临时产品 worktree、API 18089、Metro 8011、专用 PostgreSQL 17（55439）和 fixture `f2b372d4f27d`。Metro manifest 已确认 SDK 54、临时项目根和 API origin；bundle 请求最初因 `node_modules` 软链解析到原 checkout 而返回 404。切换为临时依赖副本后，bundle 以 HTTP 200 返回（6,641,482 bytes，SHA-256 `a270c59cb3f9e88e7eb77959b1e1bc220d2e413b36f99ddef0f275c31d38e839`）。
 
 修复后新建的 Activity prepare run `f2b372d4f27d` 在 37 秒后因首页锚点 `打开创建菜单|先选择这次记录的类型` 不可见而失败；没有创建、保存或删除请求。fixture 进程随后异常退出，独立记录保留旧 schema 残留并新启 fixture run `6eee589683bd`；这两个 schema 必须在收尾时分别回读清理。Maestro MCP 的两次实时 `inspect_screen` 在失败后均报告设备不可达；设备锁内只读 `simctl list devices --json` 后显示 UDID 仍为 Booted，但按门禁没有继续写操作。Activity UI 创建、Profile 回看和删除本轮均未运行，不能写成通过。
+
+## 2026-12-26 新建 Activity 列表回看与安全删除
+
+本轮现场基线为 AutoTest 9e2536bf1580deba031bdd84bc7b9c43ba2a84e6，产品 b6b157f315fba9dbb9f25f39eff4bc38b9d913cd。AutoTest 起始工作区干净且 origin/main 同 SHA；产品保留 app/app/(tabs)/profile.tsx 与 app/app/create-activity.tsx 两处用户改动。此前 run 72a55e49f70b 的 fixture 和本地收据检查确认没有已有 Activity，因此本轮用隔离 fixture 建立新对象，没有重放旧 run 写操作。
+
+Activity run 72a55e49f70b，请求 dd38cb95-a7c1-4937-9302-8947f5c3f90b，对象 ID 9c463c74-f6c5-42cb-8e0b-4409df5bb9cf，标题 AutoTest private practice 72a55e49f70b，owner e1bbfc7f-4051-4bbb-895d-0e62b61aff7b，schema test_mobile_72a55e49f70b。设备 Tennis-AutoTest-A，UDID C5EBAF30-0E57-4B25-9002-8E504B8EF86B，iOS 27.0，Expo Go 54.0.7，SDK 54.0.0，Maestro 2.14.0，Metro bundle SHA-256 d04704d1e601d444732663f2ed89132af9ceb2b6ef855b667e9b0966bafd044f。
+
+固定 Maestro CLI 的准备、保存详情、我的、我的→训练和确认删除 JUnit 均为 1/1 通过。训练 hierarchy 与截图在 artifacts/next-phase/after-6a00baa/activity-72a55e49f70b/72a55e49f70b-activity-open-training.0amng_r9/training.json 和 debug/Open the authenticated profile training list for this run/takeScreenshot/training-with-run-activity.png。确认前新 hierarchy 证明标题唯一匹配，删除 testID 唯一且在同一行，弹窗包含目标标题及不可恢复提示，唯一启用的确认控件符合删除语义。确认后 API 同 ID 从 200 变 404，profile 列表匹配从 1 变 0；独立只读数据库 verifier 以同一 ID 核验原记录已软删除。finalize.json 的 UI、API、database、cleanup 均 passed，manifest passed。cleanup.json 证明 schema 与 fixture 临时文件已清理，最终 message POST 数为 0。全套私有收据、JUnit、层级和截图位于上述 Activity 目录。
+
+同一 Simulator 上脚本化 Agent CLI 真实决策评测完成练习、比赛、课程三项登录拦截与取消恢复，证据目录为 artifacts/next-phase/after-6a00baa/guest-fixture/{practice,match,lesson}/。三项均在当前观察选择正确候选，验证登录门槛及取消后候选恢复，错误点击为 0。该证据属于脚本化 Agent CLI，固定 Maestro CLI 配对回放未执行；Maestro MCP 仅用于设备枚举和只读屏幕观察，没有执行业务动作。API probe、独立数据库 verifier 与 cleanup 是分开判定的证据。
+
+本轮没有进行消息写入实验。收尾时发现数据目录位于本轮 artifacts 下的 PostgreSQL 17 实例仍在监听 55486，已用对应 pg_ctl 正常停止并回查为 no server running。Metro 8003 的启动来源无法证明属于本轮，故保留运行。Simulator 保持启动，未清除应用数据。设备锁和本轮 fixture 已回查释放/清理。

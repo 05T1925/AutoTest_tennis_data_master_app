@@ -272,6 +272,37 @@ class ForegroundMessageSenderTest(unittest.TestCase):
             self.assertEqual(recovered["send_attempts"], 0)
             self.assertEqual(set(recovered["by_client_id"]), {"recovery"})
 
+    def test_arrival_without_intent_stops_a_new_window_even_if_lookup_is_empty(self):
+        arrival = {"run_id": RUN, "conversation_id": CONVERSATION, "stage": "message_post"}
+        for timing in ("before_login", "during_preflight", "empty_file", "broken_link"):
+            with self.subTest(timing=timing), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                value = live_fixture(root)
+                arrivals = Path(value["fixture_log"]).with_name("message-posts.jsonl")
+                if timing == "before_login":
+                    sender.write_receipt(arrivals, arrival)
+                elif timing == "empty_file":
+                    arrivals.touch(mode=0o600)
+                elif timing == "broken_link":
+                    arrivals.symlink_to(root / "missing")
+                calls = []
+
+                def request(origin, method, path, **kwargs):
+                    if path.endswith("/phone-login"):
+                        calls.append("login")
+                        return 200, {"user": {"user_id": SENDER}, "access_token": "fixture-only"}
+                    if method == "GET":
+                        calls.append("lookup")
+                        if timing == "during_preflight" and not arrivals.exists():
+                            sender.write_receipt(arrivals, arrival)
+                        return 200, {"found": False, "message": None}
+                    calls.append("message_post")
+                    raise TimeoutError()
+
+                with self.assertRaises(SendError):
+                    send_once(value, request=request, intent_path=root / "new-window" / "intent.json")
+                self.assertEqual(calls, ["login", "lookup"] if timing == "during_preflight" else [])
+
     def test_first_positive_lookup_after_timeout_binds_id_across_windows(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         value = live_fixture(root)

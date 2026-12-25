@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -26,6 +27,13 @@ from local_network import HOST, PLATFORMS, NetworkError, matching_network
 
 class FixtureError(Exception):
     """An error with a message safe to print without disclosing input values."""
+
+
+def cleanup_scope_sha256(run_id: str, schema: str, database: str) -> str:
+    """Hash the durable identifiers that define one fixture cleanup scope."""
+    scope = {"database": database, "run_id": run_id, "schema": schema}
+    encoded = json.dumps(scope, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def local_database() -> tuple[str, str]:
@@ -193,8 +201,9 @@ def serve(dsn: str, database: str, app_repo: Path, platform: str) -> None:
             raise FixtureError("The development code must match the six-digit input.")
         listener.bind((HOST, port))
         check_namespace(dsn, database, schema, preflight=True)
+        cleanup_scope = cleanup_scope_sha256(run_id, schema, database)
         record_fixture_event(fixture_log, run_id, "prepared", platform=platform, schema=schema,
-                             database=database, api_origin=origin)
+                             database=database, api_origin=origin, cleanup_scope_sha256=cleanup_scope)
 
         # Exception traces and access logs can contain request payloads or connection details.
         # Keep fixture output to safe stages/statuses; device evidence is captured separately.
@@ -288,7 +297,32 @@ def check_cleanup(dsn: str, database: str, run_id: str, tmp_root: Path) -> dict:
     with os.scandir(tmp_root) as files:
         if any(entry.name.startswith(f"tennis-mobile-{run_id}-") for entry in files):
             raise FixtureError("A temporary directory for this fixture still exists under TMPDIR.")
-    return {"run_id": run_id, "schema": schema, "schema_absent": True, "fixture_files_absent": True}
+    lifecycle = Path(__file__).resolve().parents[2] / "artifacts/backend/fixture-lifecycle" / run_id
+    log = lifecycle / "fixture.log"
+    cleanup_scope = cleanup_scope_sha256(run_id, schema, database)
+    if log.is_file():
+        if log.is_symlink() or (os.stat(log).st_mode & 0o077):
+            raise FixtureError("Fixture lifecycle evidence must remain private (0600).")
+        try:
+            first = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+        except (OSError, ValueError, IndexError):
+            raise FixtureError("Fixture lifecycle preparation evidence is invalid.") from None
+        if (first.get("run_id") != run_id or first.get("schema") != schema
+                or first.get("database") != database or first.get("stage") != "prepared"):
+            raise FixtureError("Fixture lifecycle preparation identity mismatch.")
+        if first.get("cleanup_scope_sha256") != cleanup_scope:
+            raise FixtureError("Fixture lifecycle cleanup scope mismatch.")
+    arrivals = lifecycle / "message-posts.jsonl"
+    if arrivals.exists():
+        if arrivals.is_symlink() or (os.stat(arrivals).st_mode & 0o077):
+            raise FixtureError("Fixture arrival evidence must remain private (0600).")
+        raw = arrivals.read_bytes()
+    else:
+        raw = b""
+    return {"run_id": run_id, "schema": schema, "schema_absent": True,
+            "fixture_files_absent": True, "cleanup_scope_sha256": cleanup_scope,
+            "message_post_count": len(raw.splitlines()),
+            "message_posts_sha256": hashlib.sha256(raw).hexdigest()}
 
 
 def main() -> int:

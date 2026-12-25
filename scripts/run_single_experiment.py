@@ -18,7 +18,7 @@ from scripts.artifact_hash import sha256_path
 from scripts.device_lock import validate as validate_device
 from scripts.inspect_single_run import (
     ACTIVITY, ACTIVITY_STAGES, FOREGROUND, MESSAGE_STAGES, UNREAD, UNREAD_STAGES,
-    _match, _read, inspect_run,
+    _match, _read, inspect_run, verify_activity_preparation,
 )
 from scripts.run_manifest import ManifestError, add_evidence, create_run_manifest, require, validate_junit_case
 from scripts.send_foreground_fixture_message import (
@@ -120,7 +120,7 @@ class RunRecorder:
             app_id=identity["app_id"], api_origin=origin, product_commit=product_commit, autotest_commit=autotest_commit,
             build_id=metro["bundle_sha256"], build_source="local:expo-go", fixture=safe_fixture,
             devices={role: identity}, flow_revision="working-tree", owner="fixed_cli")
-        manifest.update(single_run_version=1, status="running", metro=metro, source_hashes=_sources(task), stages=[])
+        manifest.update(single_run_version=2, status="running", metro=metro, source_hashes=_sources(task), stages=[])
         manifest["evidence"].update(files={}, fixture_log="fixture.log")
         path = run_dir / "manifest.json"
         if reused_save:
@@ -141,7 +141,9 @@ class RunRecorder:
 
     def _reload(self):
         m = json.loads(_read(self.path))
-        _match(m, "Recording", single_run_version=1, manifest_version=1)
+        require(type(m.get("single_run_version")) is int and m["single_run_version"] in (1, 2),
+                "Unsupported single run version.")
+        _match(m, "Recording", manifest_version=1)
         require(m["task"] in STAGES and m["request_id"] == getattr(self, "request_id", m["request_id"]),
                 "Session changed.")
         fixture = m["fixture"]
@@ -186,6 +188,17 @@ class RunRecorder:
             fixture_lifecycle_directory(self.fixture)
             previous = m["stages"]
             require(not any(item["status"] == "started" for item in previous), "Unfinished stage requires inspection.")
+            if m["task"] == ACTIVITY:
+                if m.get("reused_save"):
+                    require(stage not in ACTIVITY_STAGES[:2], "A reused Activity save is read-only.")
+                elif stage == "activity-prepare":
+                    require(not previous, "Activity preparation must be the first attempt.")
+                elif stage == "activity-save-detail":
+                    verify_activity_preparation(self.path, m["run_id"])
+                elif stage in ACTIVITY_STAGES[2:]:
+                    required = ["activity-prepare", "activity-save-detail"]
+                    completed = [item["stage"] for item in previous if item["status"] == "passed"]
+                    require(completed[:2] == required, "Activity review requires a verified save.")
             if stage in {"activity-save-detail", "activity-delete"}:
                 action = "save" if stage == "activity-save-detail" else "delete"
                 require(not (self.lifecycle / f"activity-{action}-intent.json").exists(), "Prior intent forbids replay.")
@@ -271,8 +284,11 @@ class RunRecorder:
             snapshot = self.run_dir / arrivals.name
             if not snapshot.exists():
                 _replace(snapshot, original)
-            require(_read(snapshot) == original, "Message POST history changed after collection.")
-            self._index(snapshot, source=arrivals)
+                self._index(snapshot, source=arrivals)
+            else:
+                # Preserve the first snapshot. Final teardown records the terminal count and digest.
+                require(self.evidence["files"].get(str(snapshot.relative_to(self.run_dir))),
+                        "Missing original POST snapshot index.")
         for canonical, name in MARKERS.items():
             source, target = self.lifecycle / canonical, self.run_dir / name
             if not source.exists():
@@ -294,6 +310,9 @@ class RunRecorder:
             self.evidence[key] = self._index(path, source=source)
             if name in ("send.json", "dispatch.json", "recovery.json", "database.json") and record.get("message_id"):
                 require(m.setdefault("message_id", record["message_id"]) == record["message_id"], "Message ID changed.")
+        cleanup = self.run_dir / "cleanup.json"
+        if cleanup.is_file():
+            self.evidence["cleanup"] = self._index(cleanup)
         if m["task"] == UNREAD:
             for state in READ_POINTS:
                 path = self.run_dir / f"read-{state}.json"
