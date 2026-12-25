@@ -23,7 +23,9 @@ sys.path.insert(0, str(ROOT))
 from scripts.activity_delete import FlowError, require_activity_dialog, require_activity_row, require_profile_training_tab
 from scripts.agent_cli_step import AgentStepError, capture_hierarchy, capture_screenshot, require_single_booted_simulator
 from scripts.device_lock import DeviceBusy, claim_devices, device_fds, validate as validate_device
-from scripts.send_foreground_fixture_message import SendError, validate_fixture
+from scripts.send_foreground_fixture_message import (
+    AlreadyPublished, SendError, fixture_lifecycle_directory, validate_fixture, write_receipt,
+)
 from scripts.verify_activity_state import FixtureError, local_database, require_same_activity, verify_fixture_state
 from probe_activity_api import ProbeFailure, read_activity_state, request, verify_profile_activity
 
@@ -159,30 +161,20 @@ def artifact_reference(path: Path) -> str:
 
 
 def write_private(path: Path, value: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-        json.dump(value, stream, ensure_ascii=False, sort_keys=True)
-        stream.write("\n")
-        stream.flush()
-        os.fsync(stream.fileno())
     try:
-        os.link(temporary, path, follow_symlinks=False)
-    except FileExistsError:
-        temporary.unlink(missing_ok=True)
+        write_receipt(path, value)
+    except AlreadyPublished:
         raise FlowError("receipt_already_exists") from None
-    temporary.unlink()
 
 
 def activity_intent_path(fixture, action):
-    # One namespace for this fixture, including across --artifacts changes.
-    log = Path(fixture.get("fixture_log", ""))
-    if (not log.is_absolute() or log.name != "fixture.log" or log.parent.name != fixture["run_id"]
-            or not log.is_file() or log.is_symlink() or log.parent.is_symlink()
-            or log.parent.stat().st_uid != os.getuid() or log.parent.stat().st_mode & 0o077):
-        raise FlowError("invalid_fixture_lifecycle_directory")
-    return log.with_name(f"activity-{action}-intent.json")
+    if action not in {"save", "delete"}:
+        raise FlowError("invalid_activity_action")
+    try:
+        directory = fixture_lifecycle_directory(fixture)
+    except SendError as error:
+        raise FlowError(str(error)) from None
+    return directory / f"activity-{action}-intent.json"
 
 
 def check_save_proof(folder, metadata, created):

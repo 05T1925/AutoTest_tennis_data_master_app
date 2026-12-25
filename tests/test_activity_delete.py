@@ -99,10 +99,19 @@ class DeleteGuardTest(unittest.TestCase):
             with self.assertRaises(runner.FlowError):
                 runner.check_save_proof(folder, metadata, created)
 
-    def test_intent_survives_interruption_and_artifact_directory_changes(self):
+    def test_log_name_and_permissions_alone_do_not_admit_a_write(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            log = Path(directory).resolve() / RUN / "fixture.log"
+            log.parent.mkdir(mode=0o700)
+            log.touch(mode=0o600)
+            with self.assertRaises(FlowError):
+                runner.activity_intent_path({"run_id": RUN, "fixture_log": str(log)}, "delete")
+
+    def test_intent_survives_interruption_and_artifact_directory_changes(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(runner, "fixture_lifecycle_directory") as lifecycle:
+            root = Path(directory).resolve()
             log = root / RUN / "fixture.log"
+            lifecycle.return_value = log.parent
             log.parent.mkdir(mode=0o700)
             log.touch(mode=0o600)
             fixture = {"fixture_log": str(log), "run_id": RUN}
@@ -125,8 +134,9 @@ class DeleteGuardTest(unittest.TestCase):
 
     def test_delete_uses_two_observations_and_failed_confirmation_is_never_replayed(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
-            root = Path(directory)
+            root = Path(directory).resolve()
             log = root / RUN / "fixture.log"
+            stack.enter_context(patch.object(runner, "fixture_lifecycle_directory", return_value=log.parent))
             log.parent.mkdir(mode=0o700)
             log.touch(mode=0o600)
             fixture = {"run_id": RUN, "api_origin": "http://127.0.0.1:18080", "fixture_log": str(log),

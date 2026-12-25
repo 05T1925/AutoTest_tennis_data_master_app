@@ -139,6 +139,8 @@ def serve(dsn: str, database: str, app_repo: Path, platform: str) -> None:
     schema = f"test_mobile_{run_id}"
     evidence_root = Path(__file__).resolve().parents[2] / "artifacts/backend/fixture-lifecycle"
     evidence_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if evidence_root.resolve() != evidence_root:
+        raise FixtureError("Refusing a symlinked fixture lifecycle directory.")
     run_evidence = evidence_root / run_id
     run_evidence.mkdir(mode=0o700)
     fixture_log = run_evidence / "fixture.log"
@@ -200,7 +202,13 @@ def serve(dsn: str, database: str, app_repo: Path, platform: str) -> None:
                         "platform": platform, "api_origin": origin, "fixture_log": str(fixture_log),
                     }, output)
                 record_fixture_event(fixture_log, run_id, "seeded", account_count=2,
-                                     conversation_ready=True, database_health="ok")
+                                     conversation_ready=True, database_health="ok",
+                                     foreground_message={
+                                         "protocol": "fixture_intent_v1", "fixture_log": str(fixture_log),
+                                         "sender_user_id": accounts["A"]["user_id"],
+                                         "recipient_user_id": accounts["B"]["user_id"],
+                                         "conversation_id": conversation,
+                                     })
                 print(f"Seeded run_id={run_id}; fixture={fixture_path}; port={settings.backend_port}", flush=True)
                 # Schema is already initialized. Keep unrelated video/location startup jobs off.
                 config = uvicorn.Config(app, lifespan="off", access_log=False, log_level="warning")

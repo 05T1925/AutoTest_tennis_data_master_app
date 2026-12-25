@@ -9,11 +9,20 @@ from pathlib import Path
 import re
 import stat
 import sys
+import tempfile
 from urllib.parse import urlsplit
 from uuid import UUID
 
 
 class SendError(RuntimeError):
+    pass
+
+
+class AlreadyPublished(SendError):
+    pass
+
+
+class LegacyFixture(SendError):
     pass
 
 
@@ -87,6 +96,11 @@ def api_request(origin: str, method: str, path: str, *, payload=None, token=None
 def message_matches(item: dict, *, run_id: str, conversation_id: str, sender_id: str,
                     client_message_id: str | None = None) -> bool:
     expected_client_id = client_message_id or f"autotest-ios-foreground-{run_id}"
+    message_id = item.get("message_id")
+    try:
+        valid_message_id = isinstance(message_id, str) and str(UUID(message_id)) == message_id.lower()
+    except ValueError:
+        valid_message_id = False
     return (item.get("conversation_id") == conversation_id
             and item.get("sender_user_id") == sender_id
             and item.get("message_type") == "text"
@@ -94,7 +108,7 @@ def message_matches(item: dict, *, run_id: str, conversation_id: str, sender_id:
             and item.get("client_message_id") == expected_client_id
             and item.get("status") == "sent"
             and "deleted_at" in item and item["deleted_at"] is None
-            and isinstance(item.get("message_id"), str) and bool(item["message_id"].strip()))
+            and valid_message_id)
 
 
 def intent_payload(*, origin: str, run_id: str, schema: str, conversation_id: str,
@@ -114,15 +128,92 @@ def intent_payload(*, origin: str, run_id: str, schema: str, conversation_id: st
     }
 
 
-def read_intent(path: Path, expected: dict) -> dict:
-    path = path.expanduser()
-    if path.is_symlink():
-        raise SendError("intent_symlink_rejected")
+def _require_private_directory(directory: Path) -> None:
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise SendError("private_directory_required")
+
+
+def _require_no_symlink_components(path: Path) -> Path:
+    """Return an absolute lexical path after rejecting links in every existing component."""
+    absolute = Path(os.path.abspath(path.expanduser()))
+    system_var = Path("/var")
+    if absolute == system_var or system_var in absolute.parents:
+        absolute = system_var.resolve() / absolute.relative_to(system_var)
+    current = Path(absolute.anchor)
+    for part in absolute.parts[1:]:
+        current /= part
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            break
+        if stat.S_ISLNK(info.st_mode):
+            raise SendError("private_path_symlink_rejected")
+    return absolute
+
+
+def _private_text(path: Path) -> str:
+    path = _require_no_symlink_components(path)
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, encoding="utf-8") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 65536):
+            raise SendError("private_file_requires_owner_and_0600")
+        return stream.read()
+
+
+def fixture_lifecycle_directory(fixture: dict, *, allow_ended: bool = False, allow_legacy: bool = False) -> Path:
+    """Use the fixture owner's log, independent of the caller's checkout and artifact paths."""
+    run_id = fixture.get("run_id")
+    location = fixture.get("fixture_log")
+    if not isinstance(location, str) or not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{12}", run_id):
+        raise SendError("fixture_lifecycle_missing")
+    log = Path(location)
+    if (not log.is_absolute() or log.parts[-5:] != ("artifacts", "backend", "fixture-lifecycle", run_id, "fixture.log")
+            or log.resolve() != log or not log.is_file()):
+        raise SendError("fixture_lifecycle_path_invalid")
+    _require_private_directory(log.parent)
+    raw = _private_text(log)
     try:
-        with path.open(encoding="utf-8") as stream:
-            if os.fstat(stream.fileno()).st_mode & 0o077:
-                raise SendError("intent_permissions_must_be_0600")
-            value = json.load(stream)
+        events = [json.loads(line) for line in raw.splitlines()]
+    except json.JSONDecodeError:
+        raise SendError("fixture_lifecycle_invalid") from None
+    if not raw.endswith("\n") or any(not isinstance(event, dict) or event.get("run_id") != run_id for event in events):
+        raise SendError("fixture_lifecycle_identity_mismatch")
+    if allow_ended and len(events) == 4 and events[-1].get("stage") in ("teardown_verified", "teardown_unconfirmed"):
+        if events.pop().get("schema") != fixture.get("schema"):
+            raise SendError("fixture_teardown_mismatch")
+    if [event.get("stage") for event in events] != ["prepared", "seeded", "serving"]:
+        raise SendError("fixture_lifecycle_not_serving")
+    prepared, seeded, serving = events
+    if (fixture.get("platform") != "ios" or fixture.get("schema") != f"test_mobile_{run_id}"
+            or not re.fullmatch(r"tennis_mobile_e2e_[a-z0-9_]{1,38}", str(fixture.get("database")))
+            or any(prepared.get(key) != fixture.get(key) for key in ("schema", "platform", "database", "api_origin"))
+            or serving.get("bind_host") != "127.0.0.1" or fixture.get("api_origin") != f"http://127.0.0.1:{serving.get('port')}"
+            or seeded.get("account_count") != 2 or seeded.get("conversation_ready") is not True
+            or seeded.get("database_health") != "ok"):
+        raise SendError("fixture_lifecycle_identity_mismatch")
+    if "foreground_message" not in seeded:
+        if allow_legacy:
+            return log.parent
+        raise LegacyFixture("fixture_message_admission_missing")
+    accounts = fixture.get("accounts")
+    if not isinstance(accounts, dict) or not all(isinstance(accounts.get(role), dict) for role in ("A", "B")):
+        raise SendError("fixture_accounts_invalid")
+    if seeded.get("foreground_message") != {
+        "protocol": "fixture_intent_v1", "fixture_log": str(log),
+        "sender_user_id": accounts["A"].get("user_id"),
+        "recipient_user_id": accounts["B"].get("user_id"),
+        "conversation_id": fixture.get("conversation_id"),
+    }:
+        raise SendError("fixture_message_admission_mismatch")
+    return log.parent
+
+
+def read_intent(path: Path, expected: dict) -> dict:
+    try:
+        value = json.loads(_private_text(path.expanduser()))
     except FileNotFoundError:
         raise SendError("intent_missing") from None
     except json.JSONDecodeError:
@@ -131,42 +222,145 @@ def read_intent(path: Path, expected: dict) -> dict:
         raise SendError("intent_json_invalid")
     fields = ("run_id", "schema", "api_origin", "conversation_id",
               "sender_user_id", "message_text", "client_message_id")
-    if value.get("kind") != "ios_single_simulator_foreground_message_intent" or any(
-            value.get(field) != expected.get(field) for field in fields):
+    if any(value.get(field) != expected.get(field) for field in fields):
         raise SendError("intent_identity_mismatch")
-    if value.get("send_outcome") != "unknown" or value.get("send_attempts") != 1:
+    if type(value.get("send_attempts")) is not int:
+        raise SendError("intent_state_invalid")
+    if value.get("kind") == "ios_single_simulator_foreground_message_preflight_stopped":
+        if (value.get("send_outcome") != "not_attempted" or value["send_attempts"] != 0
+                or value.keys() != expected.keys() | {"preflight", "result"}
+                or not isinstance(value["preflight"], dict)
+                or value["preflight"].keys() - {"http_status", "found", "message_id"}):
+            raise SendError("preflight_evidence_invalid")
+    elif value != expected:
         raise SendError("intent_state_invalid")
     return value
 
 
-def write_intent(path: Path, intent: dict) -> None:
-    """Create a private intent exactly once; never overwrite a prior attempt."""
-    path = path.expanduser()
-    if path.is_symlink() or path.exists():
-        raise SendError("intent_already_exists_or_symlinked")
+def _publish(path: Path, value: dict) -> None:
+    """Sync the private file and exclusively publish it before syncing the directory."""
+    path = _require_no_symlink_components(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    parent_info = path.parent.lstat()
-    if (not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != os.getuid()
-            or parent_info.st_mode & 0o077):
-        raise SendError("intent_parent_permissions_invalid")
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    path = _require_no_symlink_components(path)
+    _require_private_directory(path.parent)
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            json.dump(intent, output, ensure_ascii=False, sort_keys=True)
+            json.dump(value, output, ensure_ascii=False, sort_keys=True)
             output.write("\n")
             output.flush()
             os.fsync(output.fileno())
         os.link(temporary, path, follow_symlinks=False)
     except FileExistsError:
-        raise SendError("intent_already_exists_or_symlinked") from None
+        raise AlreadyPublished("private_file_already_exists") from None
     finally:
-        temporary.unlink(missing_ok=True)
-    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        Path(temporary).unlink(missing_ok=True)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         os.fsync(directory)
     finally:
         os.close(directory)
+
+
+def write_intent(path: Path, intent: dict) -> None:
+    _publish(path, intent)
+
+
+def dispatch_evidence(intent: dict, report: dict) -> dict:
+    # This record is written only after the request returned or raised. A timeout
+    # cannot prove arrival at the server, even when the intent is durable.
+    return {
+        **{key: value for key, value in intent.items() if key != "send_outcome"},
+        "kind": "ios_single_simulator_foreground_message_dispatch",
+        "send_attempts": report["send_attempts"],
+        "http_result": report["http_result"], "http_status": report.get("http_status"),
+        "response_validation": report["response_validation"], "message_id": report["message_id"],
+    }
+
+
+def read_dispatch(path: Path, intent: dict) -> dict:
+    value = json.loads(_private_text(path))
+    if not isinstance(value, dict) or not {"http_result", "http_status", "response_validation", "message_id"} <= value.keys():
+        raise SendError("dispatch_invalid")
+    if type(value.get("send_attempts")) is not int or value["send_attempts"] != 1 or value != dispatch_evidence(intent, value):
+        raise SendError("dispatch_identity_mismatch")
+    status, validation, message_id = value["http_status"], value["response_validation"], value["message_id"]
+    if status is None:
+        if value["http_result"] != "response_unknown" or validation != "not_observed" or message_id is not None:
+            raise SendError("dispatch_unknown_invalid")
+    elif (type(status) is not int or not 100 <= status <= 599
+          or validation not in ("matched", "mismatch", "invalid_json")
+          or value["http_result"] != ("confirmed_success" if status == 201 else "confirmed_failure")):
+        raise SendError("dispatch_status_invalid")
+    if validation == "matched":
+        if status != 201 or not isinstance(message_id, str) or not message_id.strip():
+            raise SendError("dispatch_message_invalid")
+    elif message_id is not None:
+        raise SendError("dispatch_unverified_message")
+    return value
+
+
+def observed_message_id(path: Path, intent: dict) -> str:
+    evidence = json.loads(_private_text(path))
+    if not isinstance(evidence, dict) or evidence.get("intent") != intent:
+        raise SendError("observation_identity_mismatch")
+    message_id = evidence.get("message_id")
+    if not isinstance(message_id, str) or not message_id.strip():
+        raise SendError("observation_message_id_missing")
+    return message_id
+
+
+def message_history(fixture: dict, alias: Path, intent: dict, report: dict) -> tuple[Path | None, bool]:
+    alias = _require_no_symlink_components(alias)
+    if alias.parent.exists():
+        _require_private_directory(alias.parent)
+    explicit = read_intent(alias, intent) if alias.exists() else None
+    if explicit and "fixture_log" not in fixture:
+        # Older callers may have only a user-supplied marker. It grants no write permission.
+        return None, True
+    try:
+        directory = fixture_lifecycle_directory(fixture)
+    except LegacyFixture:
+        if explicit:
+            return None, True
+        raise
+    canonical = directory / "message-foreground-intent.json"
+    dispatch = directory / "message-foreground-dispatch.json"
+    observation = directory / "message-foreground-observed.json"
+    if any(path.is_symlink() for path in (canonical, dispatch, observation)):
+        raise SendError("message_history_path_invalid")
+    resolved_alias = alias.resolve()
+    if directory.parent in resolved_alias.parents and resolved_alias != canonical:
+        raise SendError("intent_alias_in_reserved_lifecycle")
+    report["canonical_intent"] = str(canonical)
+    report["dispatch_receipt"] = str(dispatch)
+    if not canonical.exists():
+        if dispatch.exists() or observation.exists():
+            raise SendError("message_evidence_without_intent")
+        if not explicit:
+            return canonical, False
+        # A caller brought an older marker to a newly admitted fixture. Bind
+        # that prior attempt to this action before any other alias can be used.
+        try:
+            write_intent(canonical, explicit)
+        except AlreadyPublished:
+            pass
+    prior = read_intent(canonical, intent)
+    if prior["send_attempts"] == 0:
+        if dispatch.exists():
+            raise SendError("dispatch_after_blocked_preflight")
+        report["original_preflight"] = prior["preflight"]
+        report["message_id"] = prior["preflight"].get("message_id")
+    if dispatch.exists():
+        previous = read_dispatch(dispatch, intent)
+        report["original_dispatch"] = previous
+        report["message_id"] = previous["message_id"]
+    if observation.exists():
+        known_id = observed_message_id(observation, intent)
+        if report["message_id"] not in (None, known_id):
+            raise SendError("dispatch_observation_conflict")
+        report["message_id"] = known_id
+    return canonical, True
 
 
 def read_by_client_id(request, token: str, endpoint: str, report: dict, phase: str) -> str:
@@ -225,6 +419,9 @@ def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = 
         "response_validation": "not_observed",
         "business_result": "unknown",
         "by_client_id": {},
+        "canonical_intent": None,
+        "dispatch_receipt": None,
+        "original_dispatch": None,
         "message_id": None,
         "overall": "failed",
         "cleanup": "fixture_owner_managed",
@@ -233,8 +430,8 @@ def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = 
                                      conversation_id=conversation_id, sender_id=sender_id,
                                      body=body, client_id=client_id)
     intent_path = intent_path.expanduser()
-    existing_intent = read_intent(intent_path, expected_intent) if intent_path.exists() else None
-    report["intent"] = "recovery_only" if existing_intent is not None else str(intent_path)
+    canonical, recovery = message_history(fixture, intent_path, expected_intent, report)
+    report["intent"] = "recovery_only" if recovery else str(intent_path)
     account = fixture["accounts"]["A"]
     try:
         status, login = request(origin, "POST", "/api/v1/auth/phone-login",
@@ -247,30 +444,51 @@ def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = 
         report["login_result"] = "response_unknown"
         return report
     report["login_http_status"] = status
-    if status != 200 or login.get("user", {}).get("user_id") != sender_id or not login.get("access_token"):
+    if (status != 200 or not isinstance(login, dict) or not isinstance(login.get("user"), dict)
+            or login["user"].get("user_id") != sender_id or not login.get("access_token")):
         report["login_result"] = "confirmed_failure"
         return report
     report["login_result"] = "confirmed_success"
     token = login["access_token"]
 
-    if existing_intent is not None:
-        report["http_result"] = "response_unknown"
-    else:
+    if not recovery:
         before = read_by_client_id(request, token, recovery_endpoint, report, "preflight")
+        if canonical is None or fixture_lifecycle_directory(fixture) != canonical.parent:
+            raise SendError("fixture_lifecycle_changed")
+        marker = expected_intent
+        if before != "message_absent":
+            # A positive or ambiguous preflight must survive a later empty lookup.
+            marker = {**expected_intent, "kind": "ios_single_simulator_foreground_message_preflight_stopped",
+                      "send_outcome": "not_attempted", "send_attempts": 0,
+                      "preflight": report["by_client_id"]["preflight"], "result": before}
+        # Both processes may observe the same negative lookup. Only the winner
+        # of this fixture-scoped publication can enter the message POST branch.
+        try:
+            write_intent(canonical, marker)
+        except AlreadyPublished:
+            message_history(fixture, canonical, expected_intent, report)
+            report["intent"] = "recovery_only"
+            recovery = True
         if before != "message_absent":
             report["business_result"] = before
             if before == "message_present_once":
                 report["existing_match_count"] = 1
                 report["business_result"] = "run_message_already_present"
             return report
-        write_intent(intent_path, expected_intent)
+
+    if recovery:
+        if "original_preflight" not in report:
+            report["http_result"] = "response_unknown"
+    else:
+        if intent_path.resolve() != canonical:
+            write_intent(intent_path, expected_intent)
         report["send_attempts"] = 1
         try:
             status, response = request(origin, "POST", endpoint, token=token, payload={
                 "message_type": "text", "text_content": body, "client_message_id": client_id,
             })
         except InvalidResponse as error:
-            report["http_result"] = "confirmed_success" if 200 <= error.status < 300 else "confirmed_failure"
+            report["http_result"] = "confirmed_success" if error.status == 201 else "confirmed_failure"
             report["http_status"] = error.status
             report["response_validation"] = "invalid_json"
         except (OSError, TimeoutError, http.client.HTTPException):
@@ -287,10 +505,21 @@ def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = 
                 report["message_id"] = response_message.get("message_id")
             else:
                 report["response_validation"] = "mismatch"
+        report["original_dispatch"] = dispatch_evidence(expected_intent, report)
+        write_receipt(Path(report["dispatch_receipt"]), report["original_dispatch"])
 
     # This is the only post-write request. It is read-only and never triggers a resend.
-    phase = "recovery" if report["http_result"] == "response_unknown" else "post_write"
+    phase = "recovery" if recovery or report["http_result"] == "response_unknown" else "post_write"
     report["business_result"] = read_by_client_id(request, token, recovery_endpoint, report, phase)
+    if (canonical and report["business_result"] == "message_present_once"
+            and not (report["original_dispatch"] or {}).get("message_id")):
+        # A lost response can leave the first validated lookup as the only ID.
+        observation = canonical.with_name("message-foreground-observed.json")
+        try:
+            write_receipt(observation, {"intent": expected_intent, "message_id": report["message_id"]})
+        except AlreadyPublished:
+            if observed_message_id(observation, expected_intent) != report["message_id"]:
+                report["business_result"] = "message_id_mismatch"
     if (report["http_result"] == "confirmed_success"
             and report["response_validation"] == "matched"
             and report["business_result"] == "message_present_once"):
@@ -301,52 +530,34 @@ def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = 
 
 
 def read_fixture(path: Path) -> dict:
-    path = path.expanduser()
-    if path.is_symlink():
-        raise SendError("fixture_symlink_rejected")
-    path = path.resolve()
-    with path.open(encoding="utf-8") as stream:
-        if os.fstat(stream.fileno()).st_mode & 0o077:
-            raise SendError("fixture_permissions_must_be_0600")
-        value = json.load(stream)
+    value = json.loads(_private_text(path.expanduser()))
     if not isinstance(value, dict):
         raise SendError("fixture_json_invalid")
     return value
 
 
 def write_receipt(path: Path, report: dict) -> None:
-    path = path.expanduser()
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if path.is_symlink() or path.exists():
-        raise SendError("receipt_already_exists_or_symlinked")
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    parent_info = path.parent.lstat()
-    if (not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != os.getuid()
-            or parent_info.st_mode & 0o077):
-        raise SendError("receipt_parent_permissions_invalid")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-        json.dump(report, output, ensure_ascii=False, sort_keys=True)
-        output.write("\n")
-        output.flush()
-        os.fsync(output.fileno())
-    try:
-        os.link(temporary, path, follow_symlinks=False)
-    except FileExistsError:
-        temporary.unlink(missing_ok=True)
-        raise SendError("receipt_already_exists_or_symlinked") from None
-    temporary.unlink()
+    _publish(path, report)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture", required=True, type=Path)
-    parser.add_argument("--intent", required=True, type=Path, help="Private, write-once intent marker for message POST recovery")
+    parser.add_argument("--intent", required=True, type=Path, help="Private intent copy or explicit prior marker for recovery")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        report = send_once(read_fixture(args.fixture), intent_path=args.intent)
+        fixture = read_fixture(args.fixture)
+        output = _require_no_symlink_components(args.output)
+        intent = _require_no_symlink_components(args.intent)
+        if output.exists() or output.resolve() == intent.resolve():
+            raise SendError("unsafe_output_path")
+        if isinstance(fixture.get("fixture_log"), str) and output.resolve().parent == Path(fixture["fixture_log"]).parent:
+            raise SendError("output_must_be_outside_fixture_lifecycle")
+        output.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _require_private_directory(output.parent)
+        report = send_once(fixture, intent_path=intent)
         write_receipt(args.output, report)
     except (OSError, ValueError, SendError, json.JSONDecodeError) as error:
         print(f"Foreground message sender stopped ({type(error).__name__}).", file=sys.stderr)
