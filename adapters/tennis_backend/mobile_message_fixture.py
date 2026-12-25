@@ -66,6 +66,25 @@ def record_fixture_event(path: Path, run_id: str, stage: str, **details) -> None
         os.fsync(output.fileno())
 
 
+def observe_message_posts(app, directory, run_id, conversation_id):
+    """Count arrivals at the fixture boundary, even if no response reaches the caller."""
+    endpoint = f"/api/v1/messages/conversations/{conversation_id}/messages"
+    path = directory / "message-posts.jsonl"
+    started = False
+
+    async def observed(scope, receive, send):
+        nonlocal started
+        if scope["type"] == "http" and scope["method"] == "POST" and scope["path"] == endpoint:
+            # The fixture has one event loop. Do not yield between create and append.
+            if not started:
+                os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600))
+                started = True
+            record_fixture_event(path, run_id, "message_post", conversation_id=conversation_id)
+        return await app(scope, receive, send)
+
+    return observed
+
+
 def write_private_json(path: Path, value: dict) -> None:
     path = path.expanduser()
     if path.is_symlink():
@@ -211,7 +230,8 @@ def serve(dsn: str, database: str, app_repo: Path, platform: str) -> None:
                                      })
                 print(f"Seeded run_id={run_id}; fixture={fixture_path}; port={settings.backend_port}", flush=True)
                 # Schema is already initialized. Keep unrelated video/location startup jobs off.
-                config = uvicorn.Config(app, lifespan="off", access_log=False, log_level="warning")
+                observed = observe_message_posts(app, run_evidence, run_id, conversation)
+                config = uvicorn.Config(observed, lifespan="off", access_log=False, log_level="warning")
                 record_fixture_event(fixture_log, run_id, "serving", bind_host=HOST, port=settings.backend_port)
                 uvicorn.Server(config).run(sockets=[listener])
         finally:
