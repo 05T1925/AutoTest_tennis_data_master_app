@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('activity_probe', ROOT / 'adapters/tennis_backend/probe_activity_api.py')
@@ -15,6 +15,7 @@ probe = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(probe)
 RUN = '012345abcdef'
 TITLE = f'AutoTest private practice {RUN}'
+ACTIVITY = 'activity-one'
 
 
 class ActivityReadbackTest(unittest.TestCase):
@@ -25,7 +26,84 @@ class ActivityReadbackTest(unittest.TestCase):
         require_same_activity(receipt, 'object-a')
         with self.assertRaisesRegex(ProbeFailure, 'activity_id_mismatch'):
             require_same_activity(receipt, 'object-b')
-ACTIVITY = 'activity-one'
+
+
+class ProfileActivityTest(unittest.TestCase):
+    def setUp(self):
+        self.receipt = {'run_id': RUN, 'schema': f'test_mobile_{RUN}', 'title': TITLE,
+                        'activity_id': ACTIVITY, 'owner_user_id': 'owner', 'video_count': 0,
+                        'status': 'activity_exists_private', 'database_read_only': True}
+        self.activity = {'tennis_activity_id': ACTIVITY, 'owner_user_id': 'owner', 'title': TITLE,
+                         'activity_type': 'casual_hit', 'default_visibility': 'private'}
+        self.summary = {'video_count': 0, 'analysis_status': 'none'}
+        self.detail = {'activity': self.activity, 'permissions': {'can_manage': True},
+                       'videos': [], 'summary': self.summary}
+        self.training = {**self.activity, **self.summary}
+        self.deleted = {'detail': {'code': 'TENNIS_ACTIVITY_NOT_FOUND'}}
+
+    def test_owner_readback_uses_only_get_and_reports_no_credentials(self):
+        other = dict(self.training, tennis_activity_id='other', title='other')
+        for status, code, detail, rows, count in (
+            ('activity_exists_private', 200, self.detail, [other, self.training], 1),
+            ('activity_soft_deleted', 404, self.deleted, [other], 0),
+        ):
+            receipt = dict(self.receipt, status=status, extra='sensitive')
+            with self.subTest(status=status), patch.object(probe, 'request', side_effect=[detail, {'training': rows}]) as http:
+                result = probe.verify_profile_activity(18084, 'sensitive', receipt)
+                self.assertEqual(http.call_args_list, [
+                    call(18084, 'GET', f'/api/v1/tennis-activities/{ACTIVITY}', code, token='sensitive'),
+                    call(18084, 'GET', '/api/v1/me/profile-content', 200, token='sensitive'),
+                ])
+                self.assertEqual(result['activity_id'], ACTIVITY)
+                self.assertEqual(result['detail_status'], code)
+                self.assertEqual(result['profile_status'], 200)
+                self.assertEqual(result['training_matches'], count)
+                self.assertNotIn('sensitive', json.dumps(result))
+
+    def test_inconsistent_receipt_stops_before_any_request(self):
+        with patch.object(probe, 'request') as http:
+            with self.assertRaises(probe.ProbeFailure):
+                probe.verify_profile_activity(18084, '', self.receipt)
+            for field, value in [('run_id', '012345678901'), ('schema', 'other'), ('title', 'other'),
+                                 ('activity_id', ''), ('owner_user_id', None), ('status', 'unknown'),
+                                 ('database_read_only', False), ('video_count', 1)]:
+                with self.subTest(field=field), self.assertRaises(probe.ProbeFailure):
+                    probe.verify_profile_activity(18084, 'token', {**self.receipt, field: value})
+            http.assert_not_called()
+
+    def test_detail_and_profile_must_each_match_the_database(self):
+        for field, value in [('tennis_activity_id', 'other'), ('owner_user_id', 'other'), ('title', 'other'),
+                             ('default_visibility', 'public'), ('activity_type', 'match'),
+                             ('video_count', 1), ('analysis_status', 'pending')]:
+            key = 'summary' if field in self.summary else 'activity'
+            detail = {**self.detail, key: {**self.detail[key], field: value}}
+            row = {**self.training, field: value}
+            for responses in ([detail, {'training': [self.training]}], [self.detail, {'training': [row]}]):
+                with self.subTest(field=field), patch.object(probe, 'request', side_effect=responses):
+                    with self.assertRaises(probe.ProbeFailure):
+                        probe.verify_profile_activity(18084, 'token', self.receipt)
+
+    def test_invalid_permissions_videos_and_conflicting_profile_rows_fail(self):
+        for detail in [dict(self.detail, videos=[{}]), dict(self.detail, permissions={'can_manage': False})]:
+            with patch.object(probe, 'request', side_effect=[detail, {'training': [self.training]}]):
+                with self.assertRaises(probe.ProbeFailure):
+                    probe.verify_profile_activity(18084, 'token', self.receipt)
+        for extra in [self.training, dict(self.training, title='other'), dict(self.training, tennis_activity_id='other')]:
+            with patch.object(probe, 'request', side_effect=[self.detail, {'training': [self.training, extra]}]):
+                with self.assertRaises(probe.ProbeFailure):
+                    probe.verify_profile_activity(18084, 'token', self.receipt)
+
+    def test_deleted_requires_specific_404_and_absence_of_both_id_and_title(self):
+        receipt = dict(self.receipt, status='activity_soft_deleted')
+        for detail, rows in [({'detail': {'code': 'OTHER'}}, []), (self.deleted, None),
+                             (self.deleted, [{'tennis_activity_id': 'other'}]),
+                             (self.deleted, [{'tennis_activity_id': [ACTIVITY], 'title': 'other'}]),
+                             (self.deleted, [{'tennis_activity_id': 'other', 'title': [TITLE]}]),
+                             (self.deleted, [dict(self.training, title='other')]),
+                             (self.deleted, [dict(self.training, tennis_activity_id='other')])]:
+            with patch.object(probe, 'request', side_effect=[detail, {'training': rows}]):
+                with self.assertRaises(probe.ProbeFailure):
+                    probe.verify_profile_activity(18084, 'token', receipt)
 
 
 class ActivityProbeTest(unittest.TestCase):

@@ -1,3 +1,4 @@
+import re
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -30,6 +31,10 @@ def fixture():
 
 
 class ExpoGoFixtureFlowTest(unittest.TestCase):
+    def test_lock_is_inherited_by_hierarchy_and_maestro(self):
+        from scripts import agent_cli_step, device_lock
+        self.assertIs(agent_cli_step.device_fds, device_lock.device_fds)
+
     def test_each_stage_gets_only_its_required_fixture_role_and_peer(self):
         value = fixture()
         base = {"AUTOTEST_PRIVATE_MARKER": "kept"}
@@ -48,13 +53,50 @@ class ExpoGoFixtureFlowTest(unittest.TestCase):
         with self.assertRaisesRegex(FlowError, "allowlisted"):
             flow_environment(fixture(), "arbitrary.yaml", {})
 
+    def test_expo_receiver_requires_guest_login_and_empty_chat_without_clearing_host(self):
+        flow = FLOWS["message-b-ready"][0].read_text()
+        self.assertNotRegex(flow, "clearState|launchApp|open-empty-chat|获取验证码")
+        self.assertLess(flow.index("MAESTRO_API_PORT"), flow.index("inputText"))
+        self.assertLess(flow.index("Mobile B ${MAESTRO_RUN_ID}"), flow.index("player-messages-tab"))
+        self.assertIn("开始和 TA 聊聊网球吧。", flow)
+        self.assertIn("^${MAESTRO_FIXTURE_PEER}$", flow)
+
+    def test_guest_profile_recovery_checks_endpoint_before_fixture_login(self):
+        value = fixture()
+        env = flow_environment(value, "activity-profile-login", {})
+        self.assertEqual(env["MAESTRO_FIXTURE_PHONE"], value["accounts"]["A"]["phone"])
+        self.assertEqual(env["MAESTRO_API_PORT"], "18086")
+        flow = FLOWS["activity-profile-login"][0].read_text()
+        self.assertLess(flow.index("登录后使用我的页"), flow.index("tapOn"))
+        self.assertLess(flow.index("API http://127[.]0[.]0[.]1:"), flow.index("inputText"))
+        self.assertIn("^Mobile A ${MAESTRO_RUN_ID}$", flow)
+        self.assertNotRegex(flow, r"保存|删除|获取验证码|clearState|activity[.]save")
+
     def test_activity_stages_are_allowlisted_and_profile_training_is_separate(self):
         self.assertIn("activity-delete", FLOWS)
         self.assertTrue((FLOWS["activity-delete"][0]).is_file())
-        self.assertIn("我的, tab, 5 of 5", (Path("maestro/ios-activity-open-profile.yaml")).read_text())
+        profile = FLOWS["activity-open-profile"][0].read_text()
+        self.assertIn("我的, tab, 5 of 5", profile)
+        self.assertIn("notVisible: '^推荐$'", profile)
+        self.assertIn("^Mobile A ${MAESTRO_RUN_ID}$", profile)
         training_flow = Path("maestro/ios-activity-open-training.yaml").read_text()
-        self.assertIn("tapOn: '^训练$'", training_flow)
-        self.assertIn("^AutoTest private practice ${MAESTRO_RUN_ID}$", training_flow)
+        taps = re.findall(r"^- tapOn: '([^']+)'", training_flow, re.MULTILINE)
+        self.assertEqual(len(taps), 1)
+        self.assertRegex("\uf30e, 训练", taps[0])
+        for label in ("训练", "训练, tab, 2 of 5", "比赛, 训练"):
+            self.assertNotRegex(label, taps[0])
+        self.assertIn("^Mobile A ${MAESTRO_RUN_ID}$", training_flow)
+        self.assertIn("AutoTest private practice ${MAESTRO_RUN_ID}", training_flow)
+        self.assertNotIn("删除", taps[0])
+
+    def test_junit_failure_elements_override_inconsistent_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "junit.xml"
+            for case in ('<testcase status="ERROR"/>', '<testcase><failure/></testcase>',
+                         '<testcase><error/></testcase>', '<testcase><skipped/></testcase>'):
+                with self.subTest(case=case):
+                    path.write_text(f'<testsuite tests="1" failures="0">{case}</testsuite>')
+                    self.assertEqual(junit_summary(path, 0)["status"], "failed")
 
     def test_junit_requires_one_real_case_and_zero_failures(self):
         with tempfile.TemporaryDirectory() as directory:

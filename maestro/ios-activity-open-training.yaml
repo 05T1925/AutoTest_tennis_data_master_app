@@ -4,9 +4,13 @@ name: Open the authenticated profile training list for this run
 - extendedWaitUntil:
     visible: '^编辑资料$'
     timeout: 15000
-- tapOn: '^训练$'
+- assertVisible: '^Mobile A ${MAESTRO_RUN_ID}$'
+- assertNotVisible: '^Bottom Sheet$'
+# The plain label is a statistic. Only the Profile tab has the fitness glyph.
+- tapOn: '^\uf30e, 训练$'
 - extendedWaitUntil:
-    visible: '^AutoTest private practice ${MAESTRO_RUN_ID}$'
+    visible: '^(\uf30e, )?AutoTest private practice ${MAESTRO_RUN_ID}(, .+)?$'
     timeout: 15000
-- assertVisible: '^AutoTest private practice ${MAESTRO_RUN_ID}$'
+- assertVisible: '^Mobile A ${MAESTRO_RUN_ID}$'
+- assertVisible: '^编辑资料$'
 - takeScreenshot: training-with-run-activity

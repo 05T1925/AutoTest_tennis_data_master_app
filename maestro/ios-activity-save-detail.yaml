@@ -5,7 +5,9 @@ name: Expo Go Activity save and detail
 - assertVisible: '^仅自己$'
 - assertVisible: '^.*选择视频$'
 - tapOn:
-    id: '^activity.save$'
+    id: '^activity[.]save$'
+    enabled: true
+    retryTapIfNoChange: false
 - runFlow:
     when:
       visible: '^(允许“Expo Go”使用你的位置？|Allow [“\"]Expo Go[”\"] to use your location\?)$'

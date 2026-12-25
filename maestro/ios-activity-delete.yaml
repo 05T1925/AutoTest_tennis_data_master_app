@@ -1,20 +1,22 @@
 appId: host.exp.Exponent
-name: Delete the run-scoped Activity from the authenticated profile
+name: Inspect the run Activity deletion prompt
 ---
 - assertVisible: '^编辑资料$'
-- assertVisible: '^AutoTest private practice ${MAESTRO_RUN_ID}$'
+- assertVisible: '^Mobile A ${MAESTRO_RUN_ID}$'
+- assertVisible: '^\uf30e, AutoTest private practice ${MAESTRO_RUN_ID}, .+ · 0 个视频 · 无视频 · 未分析, 对打, 删除日记$'
+- assertNotVisible: '^Bottom Sheet$'
+- assertNotVisible: '^删除$'
 - assertVisible:
-    id: '^profile.activity.delete$'
+    id: '^profile[.]activity[.]delete$'
 - tapOn:
-    id: '^profile.activity.delete$'
+    id: '^profile[.]activity[.]delete$'
+    text: '^删除日记$'
+    enabled: true
+    retryTapIfNoChange: false
 - extendedWaitUntil:
-    visible: '^删除日记$'
+    visible: '^删除后将无法恢复，确定要删除吗？$'
     timeout: 8000
+- assertVisible: '^删除日记$'
 - assertVisible: '^取消$'
 - assertVisible: '^删除$'
-- tapOn: '^删除$'
-- extendedWaitUntil:
-    visible: '^编辑资料$'
-    timeout: 15000
-- assertNotVisible: '^AutoTest private practice ${MAESTRO_RUN_ID}$'
-- takeScreenshot: activity-delete-result
+- takeScreenshot: activity-delete-dialog

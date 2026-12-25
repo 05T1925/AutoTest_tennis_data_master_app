@@ -55,10 +55,10 @@ name: Expo Go Activity prepare private practice
 - tapOn: '^登录 / 注册$'
 - extendedWaitUntil:
     visible:
-      id: '^activity.title-input$'
+      id: '^activity[.]title-input$'
     timeout: 15000
 - tapOn:
-    id: '^activity.title-input$'
+    id: '^activity[.]title-input$'
 - inputText: 'AutoTest private practice ${MAESTRO_RUN_ID}'
 - tapOn: '^活动信息$'
 - swipe:
@@ -67,5 +67,5 @@ name: Expo Go Activity prepare private practice
     direction: UP
 - assertVisible: '^仅自己$'
 - assertVisible:
-    id: '^activity.save$'
+    id: '^activity[.]save$'
 - takeScreenshot: activity-form-private-no-video

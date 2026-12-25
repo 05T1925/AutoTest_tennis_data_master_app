@@ -16,8 +16,8 @@ import time
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-from device_lock import DeviceBusy, claim_devices, device_fds, validate as validate_device
+sys.path.insert(0, str(ROOT))
+from scripts.device_lock import DeviceBusy, claim_devices, device_fds, validate as validate_device
 DEFAULT_FLOW_APP_ID = "host.exp.Exponent"
 FOLLOW_MARKER = "关注内容需要登录"
 MESSAGE_MARKER = "登录后可以查看通知、私信和好友消息请求。"

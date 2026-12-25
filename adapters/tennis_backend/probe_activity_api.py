@@ -143,6 +143,69 @@ def verify_fixture_state(dsn, database, fixture, title, expected_status):
             "database_read_only": True}
 
 
+def _verify_private_practice(activity, summary, receipt):
+    require(isinstance(activity, dict) and isinstance(summary, dict)
+            and activity.get("tennis_activity_id") == receipt["activity_id"]
+            and activity.get("owner_user_id") == receipt["owner_user_id"]
+            and activity.get("title") == receipt["title"]
+            and activity.get("activity_type") == "casual_hit"
+            and activity.get("default_visibility") == "private"
+            and type(summary.get("video_count")) is int and summary["video_count"] == 0
+            and summary.get("analysis_status") == "none", "identity_or_permission_mismatch")
+
+
+def _verify_owner_detail(detail, receipt):
+    require(isinstance(detail, dict) and isinstance(detail.get("permissions"), dict)
+            and detail["permissions"].get("can_manage") is True
+            and detail.get("videos") == [], "identity_or_permission_mismatch")
+    _verify_private_practice(detail.get("activity"), detail.get("summary"), receipt)
+
+
+def verify_profile_activity(port, token, receipt):
+    """Compare two authenticated GETs to the read-only verifier's UI receipt."""
+    require(isinstance(token, str) and token.strip(), "owner_token_missing")
+    require(isinstance(receipt, dict) and receipt.get("database_read_only") is True,
+            "activity_verifier_receipt_required")
+    run_id = receipt.get("run_id")
+    activity_id = receipt.get("activity_id")
+    owner = receipt.get("owner_user_id")
+    status = receipt.get("status")
+    require(isinstance(run_id, str) and re.fullmatch(r"[0-9a-f]{12}", run_id)
+            and receipt.get("schema") == f"test_mobile_{run_id}"
+            and receipt.get("title") == f"AutoTest private practice {run_id}"
+            and isinstance(activity_id, str) and re.fullmatch(r"[a-zA-Z0-9_-]+", activity_id)
+            and isinstance(owner, str) and owner.strip()
+            and type(receipt.get("video_count")) is int and receipt["video_count"] == 0
+            and status in ("activity_exists_private", "activity_soft_deleted"), "invalid_activity_receipt")
+
+    deleted = status == "activity_soft_deleted"
+    detail_status = 404 if deleted else 200
+    detail = request(port, "GET", f"/api/v1/tennis-activities/{activity_id}", detail_status, token=token)
+    if deleted:
+        require(isinstance(detail, dict) and isinstance(detail.get("detail"), dict)
+                and detail["detail"].get("code") == "TENNIS_ACTIVITY_NOT_FOUND", "unexpected_activity_404")
+    else:
+        _verify_owner_detail(detail, receipt)
+
+    profile = request(port, "GET", "/api/v1/me/profile-content", 200, token=token)
+    training = profile.get("training") if isinstance(profile, dict) else None
+    require(isinstance(training, list), "invalid_profile_training")
+    matches = []
+    for row in training:
+        require(isinstance(row, dict) and isinstance(row.get("tennis_activity_id"), str)
+                and row["tennis_activity_id"].strip() and "title" in row
+                and (row["title"] is None or isinstance(row["title"], str)), "invalid_profile_training")
+        # Count either key so a duplicate title or a renamed ID cannot look absent.
+        if row["tennis_activity_id"] == activity_id or row["title"] == receipt["title"]:
+            matches.append(row)
+    require(len(matches) == (0 if deleted else 1), "profile_training_count_mismatch")
+    if not deleted:
+        _verify_private_practice(matches[0], matches[0], receipt)
+    return {"run_id": run_id, "schema": receipt["schema"], "title": receipt["title"], "activity_id": activity_id,
+            "owner_user_id": owner, "status": status, "detail_status": detail_status, "profile_status": 200,
+            "training_matches": len(matches)}
+
+
 def exercise(port, dsn, fixture, report, persist):
     run_id = fixture["run_id"]
     require(re.fullmatch(r"[0-9a-f]{12}", run_id) and fixture["schema"] == f"test_mobile_{run_id}",
@@ -170,13 +233,7 @@ def exercise(port, dsn, fixture, report, persist):
 
     endpoint = f"/api/v1/tennis-activities/{activity_id}"
     detail = request(port, "GET", endpoint, 200, token=tokens["A"])
-    activity = detail.get("activity", {})
-    require(activity.get("tennis_activity_id") == activity_id
-            and activity.get("owner_user_id") == fixture["accounts"]["A"]["user_id"]
-            and activity.get("title") == title
-            and detail.get("permissions", {}).get("can_manage") is True
-            and detail.get("videos") == [] and detail.get("summary", {}).get("video_count") == 0
-            and detail.get("summary", {}).get("analysis_status") == "none", "identity_or_permission_mismatch")
+    _verify_owner_detail(detail, report["business"]["receipts"][-1])
     report["owner_read"] = {"status": 200, "can_manage": True, "videos": 0}
     denied = request(port, "GET", endpoint, 404, token=tokens["B"])
     require(isinstance(denied, dict) and isinstance(denied.get("detail"), dict)

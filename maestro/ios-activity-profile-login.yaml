@@ -1,0 +1,30 @@
+appId: host.exp.Exponent
+name: Restore the fixture owner from the guest profile
+---
+- assertVisible: '^登录后使用我的页$'
+- assertNotVisible: '^Bottom Sheet$'
+- tapOn: '^登录 / 注册$'
+- extendedWaitUntil:
+    visible: '^登录网球账户$'
+    timeout: 10000
+- assertVisible: '^API http://127[.]0[.]0[.]1:${MAESTRO_API_PORT}$'
+- tapOn: '^请输入手机号$'
+- inputText: '${MAESTRO_FIXTURE_PHONE}'
+- tapOn:
+    id: '^login-verification-code$'
+- inputText: '${MAESTRO_FIXTURE_CODE}'
+- tapOn: '^登录网球账户$'
+- tapOn: '^登录 / 注册$'
+- extendedWaitUntil:
+    visible: '^(推荐|编辑资料)$'
+    timeout: 15000
+- runFlow:
+    when:
+      visible: '^推荐$'
+    commands:
+      - tapOn: '^我的, tab, 5 of 5$'
+- extendedWaitUntil:
+    visible: '^编辑资料$'
+    timeout: 15000
+- assertVisible: '^Mobile A ${MAESTRO_RUN_ID}$'
+- takeScreenshot: restored-owner-profile

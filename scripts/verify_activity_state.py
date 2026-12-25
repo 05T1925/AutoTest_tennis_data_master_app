@@ -12,6 +12,8 @@ from probe_activity_api import ProbeFailure, verify_fixture_state
 
 
 def require_same_activity(receipt, activity_id):
+    if receipt.get("status") == "activity_soft_deleted" and not activity_id:
+        raise ProbeFailure("original_activity_id_required")
     if activity_id is not None and receipt["activity_id"] != activity_id:
         raise ProbeFailure("activity_id_mismatch")
 

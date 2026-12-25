@@ -1,0 +1,19 @@
+appId: host.exp.Exponent
+name: Confirm the inspected Activity alert once
+---
+- assertVisible: '^删除日记$'
+- assertVisible: '^删除后将无法恢复，确定要删除吗？$'
+- assertVisible: '^取消$'
+- tapOn:
+    text: '^删除$'
+    enabled: true
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible: '^还没有训练视频$'
+    timeout: 15000
+- assertVisible: '^编辑资料$'
+- assertVisible: '^Mobile A ${MAESTRO_RUN_ID}$'
+- assertNotVisible: '.*AutoTest private practice ${MAESTRO_RUN_ID}.*'
+- assertNotVisible:
+    id: '^profile[.]activity[.]delete$'
+- takeScreenshot: activity-delete-result

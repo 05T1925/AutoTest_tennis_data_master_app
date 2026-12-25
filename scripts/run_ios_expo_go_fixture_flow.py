@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -12,28 +13,30 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+import psycopg
 from typing import Optional
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from scripts.activity_delete import FlowError, require_activity_dialog, require_activity_row, require_profile_training_tab
+from scripts.agent_cli_step import AgentStepError, capture_hierarchy, capture_screenshot, require_single_booted_simulator
 from scripts.device_lock import DeviceBusy, claim_devices, device_fds, validate as validate_device
 from scripts.send_foreground_fixture_message import SendError, validate_fixture
+from scripts.verify_activity_state import FixtureError, local_database, require_same_activity, verify_fixture_state
+from probe_activity_api import ProbeFailure, read_activity_state, request, verify_profile_activity
 
 FLOWS = {
     "activity-prepare": (ROOT / "maestro/ios-activity-prepare.yaml", "A", None),
     "activity-save-detail": (ROOT / "maestro/ios-activity-save-detail.yaml", None, None),
     "activity-open-profile": (ROOT / "maestro/ios-activity-open-profile.yaml", None, None),
+    "activity-profile-login": (ROOT / "maestro/ios-activity-profile-login.yaml", "A", None),
     "activity-open-training": (ROOT / "maestro/ios-activity-open-training.yaml", None, None),
     "activity-delete": (ROOT / "maestro/ios-activity-delete.yaml", None, None),
-    "message-b-ready": (ROOT / "maestro/message/b-ready.yaml", "B", "A"),
+    "message-b-ready": (ROOT / "maestro/ios-message-b-ready.yaml", "B", "A"),
     "message-b-receive": (ROOT / "maestro/message/b-receive.yaml", None, "A"),
 }
-
-
-class FlowError(RuntimeError):
-    pass
 
 
 def read_fixture(path: Path) -> dict:
@@ -58,10 +61,12 @@ def flow_environment(fixture: dict, stage: str, base: dict[str, str]) -> dict[st
         raise FlowError("flow_not_allowlisted")
     _, login_role, peer_role = FLOWS[stage]
     env = dict(base)
+    env.pop("TENNIS_MOBILE_TEST_DSN", None)
     env.update({
         "MAESTRO_APP_ID": "host.exp.Exponent",
         "MAESTRO_IOS_APP_ID": "host.exp.Exponent",
         "MAESTRO_RUN_ID": fixture["run_id"],
+        "MAESTRO_API_PORT": str(urlsplit(fixture["api_origin"]).port),
         "MAESTRO_FIXTURE_PHONE": fixture["accounts"][login_role]["phone"] if login_role else "",
         "MAESTRO_FIXTURE_CODE": fixture["code"] if login_role else "",
         "MAESTRO_FIXTURE_PEER": fixture["accounts"][peer_role]["nickname"] if peer_role else "",
@@ -137,7 +142,9 @@ def junit_summary(path: Path, exit_code: int) -> dict:
     failures = counts["failures"]
     errors = counts["errors"]
     skipped = counts["skipped"]
-    passed = exit_code == 0 and tests == 1 and len(cases) == 1 and failures == 0 and errors == 0 and skipped == 0
+    passed = (exit_code == 0 and tests == 1 and len(cases) == 1 and failures == errors == skipped == 0
+              and cases[0].get("status", "SUCCESS") == "SUCCESS"
+              and not any(node.tag in {"failure", "error", "skipped"} for node in cases[0].iter()))
     return {"status": "passed" if passed else "failed", "tests": tests,
             "failures": failures, "errors": errors, "skipped": skipped, "exit_code": exit_code}
 
@@ -168,8 +175,164 @@ def write_private(path: Path, value: dict) -> None:
     temporary.unlink()
 
 
+def activity_intent_path(fixture, action):
+    # One namespace for this fixture, including across --artifacts changes.
+    log = Path(fixture.get("fixture_log", ""))
+    if (not log.is_absolute() or log.name != "fixture.log" or log.parent.name != fixture["run_id"]
+            or not log.is_file() or log.is_symlink() or log.parent.is_symlink()
+            or log.parent.stat().st_uid != os.getuid() or log.parent.stat().st_mode & 0o077):
+        raise FlowError("invalid_fixture_lifecycle_directory")
+    return log.with_name(f"activity-{action}-intent.json")
+
+
+def check_save_proof(folder, metadata, created):
+    prior = json.loads((folder / "receipt.json").read_text())
+    proof = json.loads((folder / "create-receipt.json").read_text())
+    junit = folder / "junit.xml"
+    if (proof != created or prior.get("stage") != "activity-save-detail" or prior.get("status") != "passed"
+            or any(prior.get(key) != metadata[key] for key in (
+                "run_id", "schema", "device_id", "app_id", "api_origin", "product_commit"))
+            or any(prior.get("metro", {}).get(key) != metadata["metro"][key] for key in (
+                "project_root", "sdk_version", "bundle_sha256"))
+            or prior.get("junit") != artifact_reference(junit)
+            or junit_summary(junit, prior.get("junit_summary", {}).get("exit_code"))["status"] != "passed"):
+        raise FlowError("activity_save_evidence_mismatch")
+    require_junit_identity(junit, FLOWS["activity-save-detail"][0], metadata["device_id"])
+
+
+def require_junit_identity(path, flow, device):
+    root = ET.parse(path).getroot()
+    suite = next(root.iter("testsuite"))
+    case = next(root.iter("testcase"))
+    if (not suite.get("device", "").endswith(" - " + device)
+            or (ROOT / case.get("file", "")).resolve() != flow.resolve()):
+        raise FlowError("junit_device_or_flow_mismatch")
+
+
+def run_maestro(flow, output_dir, env, device):
+    output_dir.mkdir(exist_ok=True, mode=0o700)
+    junit = output_dir / "junit.xml"
+    command = [env["MAESTRO_BIN"], "test", "--device", device,
+               "--debug-output", str(output_dir / "debug"), "--flatten-debug-output",
+               "--test-output-dir", str(output_dir / "screenshots"),
+               "--format", "junit", "--output", str(junit), str(flow)]
+    try:
+        result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True,
+                                timeout=420, pass_fds=device_fds())
+        output = result.stdout + result.stderr
+        exit_code = result.returncode
+    except subprocess.TimeoutExpired as error:
+        output = (error.stdout or b"") + (error.stderr or b"")
+        exit_code = 124
+    result_path = output_dir / "maestro.log"
+    result_path.write_bytes(output[-131072:])
+    os.chmod(result_path, 0o600)
+    summary = junit_summary(junit, exit_code)
+    if summary["status"] == "passed":
+        require_junit_identity(junit, flow, device)
+    return summary
+
+
+def check_empty_before_save(fixture, run_dir):
+    dsn, database = local_database()
+    if fixture.get("database") != database:
+        raise FlowError("fixture_database_mismatch")
+    title = f"AutoTest private practice {fixture['run_id']}"
+    rows, _ = read_activity_state(dsn, fixture["schema"], title=title)
+    if rows:
+        raise FlowError("activity_already_recorded")
+    write_private(activity_intent_path(fixture, "save"), {
+        "run_id": fixture["run_id"], "schema": fixture["schema"], "title": title,
+        "stage_dir": artifact_reference(run_dir), "outcome": "unknown",
+    })
+
+
+def check_open_prompt(folder, metadata, before):
+    prior = json.loads((folder / "receipt.json").read_text())
+    prompt = folder / "prompt"
+    if (prior.get("stage") != "activity-delete" or prior.get("status") != "failed"
+            or prior.get("reason") != "wrong_activity_dialog" or (folder / "junit.xml").exists()
+            or prior.get("activity_id") != before["activity_id"]
+            or any(prior.get(key) != metadata[key] for key in (
+                "run_id", "schema", "device_id", "app_id", "api_origin", "product_commit"))
+            or prior.get("metro", {}).get("bundle_sha256") != metadata["metro"]["bundle_sha256"]
+            or json.loads((folder / "database-before.json").read_text()) != before
+            or json.loads((prompt / "summary.json").read_text()) != junit_summary(prompt / "junit.xml", 0)
+            or junit_summary(prompt / "junit.xml", 0)["status"] != "passed"):
+        raise FlowError("invalid_open_prompt_evidence")
+    require_junit_identity(prompt / "junit.xml", FLOWS["activity-delete"][0], metadata["device_id"])
+    require_activity_row(json.loads((folder / "row.json").read_text()), before["run_id"])
+    require_activity_dialog(json.loads((folder / "dialog.json").read_text()), before["run_id"])
+
+
+def delete_activity(fixture, save_dir, activity_id, metadata, env, run_dir, open_prompt=None):
+    if not save_dir or not activity_id:
+        raise FlowError("save_dir_and_activity_id_required")
+    intent = activity_intent_path(fixture, "delete")
+    if intent.exists() or intent.is_symlink():
+        raise FlowError("activity_delete_already_attempted")
+    device = metadata["device_id"]
+    dsn, database = local_database()
+    title = f"AutoTest private practice {fixture['run_id']}"
+
+    def database_receipt(expected):
+        receipt = verify_fixture_state(dsn, database, fixture, title, expected)
+        require_same_activity(receipt, activity_id)
+        return receipt
+
+    before = database_receipt("activity_exists_private")
+    check_save_proof(save_dir, metadata, before)
+    if open_prompt:
+        check_open_prompt(open_prompt, metadata, before)
+        metadata["open_prompt"] = artifact_reference(open_prompt)
+    write_private(run_dir / "database-before.json", before)
+    port = urlsplit(fixture["api_origin"]).port
+    owner = fixture["accounts"]["A"]
+    login = request(port, "POST", "/api/v1/auth/phone-login", 200,
+                    payload={"phone": owner["phone"], "code": fixture["code"]})
+    if login.get("user", {}).get("user_id") != before["owner_user_id"]:
+        raise FlowError("activity_owner_mismatch")
+    token = login["access_token"]
+    write_private(run_dir / "api-before.json", verify_profile_activity(port, token, before))
+    require_single_booted_simulator(device, env)
+    if not open_prompt:
+        capture_screenshot(device, run_dir / "row.png", env)
+        _, tree = capture_hierarchy(device, run_dir / "row.json", env)
+        require_activity_row(tree, fixture["run_id"])
+        prompt = run_maestro(FLOWS["activity-delete"][0], run_dir / "prompt", env, device)
+        write_private(run_dir / "prompt/summary.json", prompt)
+        if prompt["status"] != "passed":
+            raise FlowError("delete_prompt_failed")
+    capture_screenshot(device, run_dir / "dialog.png", env)
+    _, dialog = capture_hierarchy(device, run_dir / "dialog.json", env)
+    require_activity_dialog(dialog, fixture["run_id"])
+    require_single_booted_simulator(device, env)
+    current = database_receipt("activity_exists_private")
+    write_private(run_dir / "api-at-dialog.json", verify_profile_activity(port, token, current))
+    write_private(intent, {**current, "device_id": device, "stage_dir": artifact_reference(run_dir),
+                           "bundle_sha256": metadata["metro"]["bundle_sha256"], "outcome": "unknown"})
+    try:
+        summary = run_maestro(ROOT / "maestro/ios-activity-confirm-delete.yaml", run_dir, env, device)
+        metadata["junit_summary"] = summary
+    finally:
+        # Even a timeout can follow a committed deletion. Only read from here.
+        try:
+            after = database_receipt("activity_soft_deleted")
+        except ProbeFailure as error:
+            if str(error) != "activity_state_mismatch":
+                raise
+            after = database_receipt("activity_exists_private")
+        write_private(run_dir / "database-after.json", after)
+        write_private(run_dir / "api-after.json", verify_profile_activity(port, token, after))
+    if after["status"] != "activity_soft_deleted":
+        raise FlowError("activity_not_soft_deleted")
+    capture_screenshot(device, run_dir / "after.png", env)
+    capture_hierarchy(device, run_dir / "after.json", env)
+    return summary
+
+
 def run(app_repo: Path, fixture_path: Path, device: str, stage: str, artifacts_root: Path,
-        *, fixture: Optional[dict] = None) -> tuple[int, Path]:
+        *, fixture: Optional[dict] = None, save_dir=None, activity_id=None, open_prompt=None) -> tuple[int, Path]:
     if stage not in FLOWS:
         raise FlowError("flow_not_allowlisted")
     device = validate_device("ios", device)
@@ -220,28 +383,11 @@ def run(app_repo: Path, fixture_path: Path, device: str, stage: str, artifacts_r
     flow_env = flow_environment(fixture, stage, env)
     try:
         with claim_devices("ios", [device], request_id=f"{fixture['run_id']}:{stage}"):
-            from scripts.agent_cli_step import require_single_booted_simulator
             require_single_booted_simulator(device, flow_env)
             identity = metro_identity(app_repo, metro_port, origin, flow_env)
-            command = [maestro, "test", "--device", device,
-                       "--debug-output", str(run_dir / "debug"), "--flatten-debug-output",
-                       "--test-output-dir", str(run_dir / "screenshots"),
-                       "--format", "junit", "--output", str(junit), str(flow)]
             started = time.monotonic()
-            try:
-                result = subprocess.run(command, cwd=ROOT, env=flow_env, capture_output=True,
-                                        timeout=420, pass_fds=device_fds())
-                output = result.stdout + result.stderr
-                exit_code = result.returncode
-            except subprocess.TimeoutExpired as error:
-                output = (error.stdout or b"") + (error.stderr or b"")
-                exit_code = 124
-            result_path.write_bytes(output[-131072:])
-            os.chmod(result_path, 0o600)
-            summary = junit_summary(junit, exit_code)
             receipt = {
                 "run_id": fixture["run_id"], "schema": fixture["schema"], "stage": stage,
-                "status": summary["status"], "duration_ms": round((time.monotonic() - started) * 1000),
                 "device_alias": env.get("IOS_DEVICE_ALIAS", "dedicated-ios-simulator"),
                 "device_id": device, "app_id": "host.exp.Exponent", "metro": identity,
                 "api_origin": origin, "product_commit": subprocess.check_output(
@@ -249,9 +395,29 @@ def run(app_repo: Path, fixture_path: Path, device: str, stage: str, artifacts_r
                 "autotest_commit": subprocess.check_output(
                     ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=5).strip(),
                 "junit": artifact_reference(junit), "maestro_log": artifact_reference(result_path),
-                "junit_summary": summary,
+                "status": "failed",
             }
-            write_private(run_dir / "receipt.json", receipt)
+            try:
+                if stage == "activity-open-training":
+                    _, tree = capture_hierarchy(device, run_dir / "profile.json", flow_env)
+                    require_profile_training_tab(tree, fixture["run_id"])
+                if stage == "activity-save-detail":
+                    check_empty_before_save(fixture, run_dir)
+                if stage == "activity-delete":
+                    receipt["activity_id"] = activity_id
+                    summary = delete_activity(fixture, save_dir, activity_id, receipt, flow_env, run_dir, open_prompt)
+                else:
+                    summary = run_maestro(flow, run_dir, flow_env, device)
+                    receipt["junit_summary"] = summary
+                if stage == "activity-open-training" and summary["status"] == "passed":
+                    capture_hierarchy(device, run_dir / "training.json", flow_env)
+                receipt["status"] = summary["status"]
+            except (FlowError, AgentStepError, FixtureError) as error:
+                receipt["reason"] = str(error)
+                raise
+            finally:
+                receipt["duration_ms"] = round((time.monotonic() - started) * 1000)
+                write_private(run_dir / "receipt.json", receipt)
     except DeviceBusy:
         raise FlowError("device_busy") from None
     return (0 if summary["status"] == "passed" else 1), run_dir
@@ -263,13 +429,20 @@ def main() -> int:
     parser.add_argument("--fixture", required=True, type=Path)
     parser.add_argument("--device", required=True)
     parser.add_argument("--stage", required=True, choices=tuple(FLOWS))
+    parser.add_argument("--save-dir", type=Path, help="Original UI save folder containing create-receipt.json")
+    parser.add_argument("--activity-id", help="ID from the original read-only creation receipt")
+    parser.add_argument("--open-prompt", type=Path, help="Prior stage directory for an unconfirmed, still-open alert")
     parser.add_argument("--artifacts", type=Path, default=ROOT / "artifacts/ios-run/expo-go-fixture")
     args = parser.parse_args()
     os.umask(0o077)
     try:
         fixture = read_fixture(args.fixture)
-        code, path = run(args.app_repo, args.fixture, args.device, args.stage, args.artifacts, fixture=fixture)
-    except (FlowError, SendError, OSError, subprocess.SubprocessError, ValueError) as error:
+        code, path = run(args.app_repo, args.fixture, args.device, args.stage, args.artifacts,
+                         fixture=fixture, save_dir=args.save_dir, activity_id=args.activity_id, open_prompt=args.open_prompt)
+    except (psycopg.Error, http.client.HTTPException, KeyError, TypeError) as error:
+        print(f"Expo Go fixture flow stopped ({type(error).__name__}).", file=sys.stderr)
+        return 1
+    except (FlowError, AgentStepError, FixtureError, SendError, OSError, subprocess.SubprocessError, ValueError) as error:
         print(f"Expo Go fixture flow stopped ({type(error).__name__}: {error}).", file=sys.stderr)
         return 1
     print(json.dumps({"stage": args.stage, "run_id": fixture["run_id"],
