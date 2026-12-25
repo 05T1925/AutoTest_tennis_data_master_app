@@ -28,24 +28,36 @@ def fixture():
 
 def row(**change):
     value = (str(uuid4()), f"autotest-ios-foreground-{RUN}", SENDER, CONVERSATION,
-             "text", "sent", f"ios-foreground-{RUN}")
-    data = dict(zip(("id", "client", "sender", "conversation", "type", "status", "content"), value))
+             "text", "sent", f"ios-foreground-{RUN}", None)
+    data = dict(zip(("id", "client", "sender", "conversation", "type", "status", "content", "deleted_at"), value))
     data.update(change)
     return (data["id"], data["client"], data["sender"], data["conversation"],
-            data["type"], data["status"], data["content"])
+            data["type"], data["status"], data["content"], data["deleted_at"])
 
 
 class ForegroundMessageVerifierTest(unittest.TestCase):
     def test_unique_message_with_both_fixture_members_passes(self):
-        result = classify_rows(fixture(), [SENDER, RECIPIENT], [row()])
+        message = row()
+        result = classify_rows(fixture(), [SENDER, RECIPIENT], [message], expected_message_id=message[0])
         self.assertEqual(result["status"], "message_present_once")
+        self.assertIsNone(result["deleted_at"])
+        self.assertEqual(result["message_id"], message[0])
         self.assertTrue(result["database_transaction"] == "read_only")
+
+    def test_expected_message_id_and_soft_delete_are_checked(self):
+        with self.assertRaisesRegex(VerifyError, "message_id_mismatch"):
+            classify_rows(fixture(), [SENDER, RECIPIENT], [row()], expected_message_id=str(uuid4()))
+        for message in [row(deleted_at="timestamp"), row()[:-1]]:
+            with self.assertRaises(VerifyError):
+                classify_rows(fixture(), [SENDER, RECIPIENT], [message])
 
     def test_missing_or_duplicate_message_fails(self):
         with self.assertRaisesRegex(VerifyError, "message_absent"):
             classify_rows(fixture(), [SENDER, RECIPIENT], [])
         with self.assertRaisesRegex(VerifyError, "duplicate_messages"):
             classify_rows(fixture(), [SENDER, RECIPIENT], [row(), row()])
+        with self.assertRaisesRegex(VerifyError, "duplicate_messages"):
+            classify_rows(fixture(), [SENDER, RECIPIENT], [row(), row(deleted_at="timestamp")])
 
     def test_wrong_sender_conversation_or_content_fails(self):
         for change in ({"sender": RECIPIENT}, {"conversation": str(uuid4())}, {"content": "other"},

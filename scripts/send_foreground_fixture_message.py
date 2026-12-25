@@ -93,8 +93,8 @@ def message_matches(item: dict, *, run_id: str, conversation_id: str, sender_id:
             and item.get("text_content") == f"ios-foreground-{run_id}"
             and item.get("client_message_id") == expected_client_id
             and item.get("status") == "sent"
-            and item.get("deleted_at") is None
-            and bool(item.get("message_id")))
+            and "deleted_at" in item and item["deleted_at"] is None
+            and isinstance(item.get("message_id"), str) and bool(item["message_id"].strip()))
 
 
 def intent_payload(*, origin: str, run_id: str, schema: str, conversation_id: str,
@@ -151,58 +151,61 @@ def write_intent(path: Path, intent: dict) -> None:
         raise SendError("intent_parent_permissions_invalid")
     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-        json.dump(intent, output, ensure_ascii=False, sort_keys=True)
-        output.write("\n")
-        output.flush()
-        os.fsync(output.fileno())
     try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            json.dump(intent, output, ensure_ascii=False, sort_keys=True)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
         os.link(temporary, path, follow_symlinks=False)
     except FileExistsError:
-        temporary.unlink(missing_ok=True)
         raise SendError("intent_already_exists_or_symlinked") from None
-    temporary.unlink()
+    finally:
+        temporary.unlink(missing_ok=True)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
-def classify_readback(items: object, *, run_id: str, conversation_id: str,
-                      sender_id: str, client_id: str, response_message_id: str | None = None) -> dict:
-    if not isinstance(items, list):
-        return {"business_result": "readback_failed"}
-    matches = [item for item in items if isinstance(item, dict)
-               and item.get("client_message_id") == client_id]
-    if len(matches) == 0:
-        return {"business_result": "message_absent"}
-    if len(matches) != 1:
-        return {"business_result": "duplicate_messages", "message_match_count": len(matches)}
-    item = matches[0]
-    result = {
-        "message_id": item.get("message_id"),
-    }
-    if not message_matches(item, run_id=run_id, conversation_id=conversation_id,
-                           sender_id=sender_id, client_message_id=client_id):
-        result["business_result"] = "identity_or_content_mismatch"
-    elif response_message_id is not None and item.get("message_id") != response_message_id:
-        result["business_result"] = "message_id_mismatch"
-    else:
-        result["business_result"] = "message_present_once"
-    return result
-
-
-def recovery_items(payload: object) -> list | None:
-    """Normalize list and by-client-id recovery responses to rows for classification."""
-    if not isinstance(payload, dict):
-        return None
-    if "items" in payload:
-        return payload["items"] if isinstance(payload["items"], list) else None
-    if payload.get("found") is False:
-        return []
-    if payload.get("found") is True:
-        message = payload.get("message")
-        return [message] if isinstance(message, dict) else None
-    return None
+def read_by_client_id(request, token: str, endpoint: str, report: dict, phase: str) -> str:
+    """Use the single-message recovery contract, including an explicit negative preflight."""
+    evidence = {}
+    report["by_client_id"][phase] = evidence
+    prefix = "preflight_read" if phase == "preflight" else "readback"
+    try:
+        status, payload = request(report["api_origin"], "GET", endpoint, token=token)
+    except InvalidResponse as error:
+        evidence["http_status"] = error.status
+        return f"{prefix}_failed"
+    except (OSError, http.client.HTTPException):
+        evidence["http_status"] = None
+        return f"{prefix}_unknown"
+    evidence["http_status"] = status
+    if (status != 200 or not isinstance(payload, dict) or "message" not in payload
+            or payload.keys() - {"found", "message", "event_id"}):
+        return f"{prefix}_failed"
+    message = payload["message"]
+    if payload.get("found") is False and message is None and payload.get("event_id") is None:
+        evidence["found"] = False
+        return "message_absent"
+    if payload.get("found") is not True or not isinstance(message, dict):
+        return f"{prefix}_failed"
+    evidence["found"] = True
+    if not message_matches(message, run_id=report["run_id"], conversation_id=report["conversation_id"],
+                           sender_id=report["sender_user_id"], client_message_id=report["client_message_id"]):
+        return "identity_or_content_mismatch"
+    evidence["message_id"] = message["message_id"]
+    if report["message_id"] is not None and message["message_id"] != report["message_id"]:
+        return "message_id_mismatch"
+    report["message_id"] = message["message_id"]
+    return "message_present_once"
 
 
 def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = None) -> dict:
+    if intent_path is None:
+        raise SendError("intent_path_required")
     origin, run_id, conversation_id, sender_id = validate_fixture(fixture)
     endpoint = f"/api/v1/messages/conversations/{conversation_id}/messages"
     body = f"ios-foreground-{run_id}"
@@ -221,6 +224,7 @@ def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = 
         "http_result": "not_attempted",
         "response_validation": "not_observed",
         "business_result": "unknown",
+        "by_client_id": {},
         "message_id": None,
         "overall": "failed",
         "cleanup": "fixture_owner_managed",
@@ -228,9 +232,9 @@ def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = 
     expected_intent = intent_payload(origin=origin, run_id=run_id, schema=fixture["schema"],
                                      conversation_id=conversation_id, sender_id=sender_id,
                                      body=body, client_id=client_id)
-    intent_path = intent_path.expanduser() if intent_path is not None else None
-    existing_intent = read_intent(intent_path, expected_intent) if intent_path is not None and intent_path.exists() else None
-    report["intent"] = "recovery_only" if existing_intent is not None else (str(intent_path) if intent_path else "not_configured")
+    intent_path = intent_path.expanduser()
+    existing_intent = read_intent(intent_path, expected_intent) if intent_path.exists() else None
+    report["intent"] = "recovery_only" if existing_intent is not None else str(intent_path)
     account = fixture["accounts"]["A"]
     try:
         status, login = request(origin, "POST", "/api/v1/auth/phone-login",
@@ -249,35 +253,17 @@ def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = 
     report["login_result"] = "confirmed_success"
     token = login["access_token"]
 
-    if existing_intent is None:
-        try:
-            status, before = request(origin, "GET", recovery_endpoint, token=token)
-        except (InvalidResponse, OSError, TimeoutError, http.client.HTTPException):
-            report["business_result"] = "preflight_read_unknown"
-            return report
-        before_items = recovery_items(before)
-        if status != 200 or before_items is None:
-            report["business_result"] = "preflight_read_failed"
-            return report
-        existing = [item for item in before_items if isinstance(item, dict)]
-        if existing:
-            report["existing_match_count"] = len(existing)
-            report["http_result"] = "not_attempted"
-            existing_result = classify_readback(before_items, run_id=run_id,
-                                                conversation_id=conversation_id, sender_id=sender_id,
-                                                client_id=client_id)
-            report.update(existing_result)
-            if report.get("business_result") == "message_present_once":
+    if existing_intent is not None:
+        report["http_result"] = "response_unknown"
+    else:
+        before = read_by_client_id(request, token, recovery_endpoint, report, "preflight")
+        if before != "message_absent":
+            report["business_result"] = before
+            if before == "message_present_once":
+                report["existing_match_count"] = 1
                 report["business_result"] = "run_message_already_present"
             return report
-        if intent_path is not None:
-            write_intent(intent_path, expected_intent)
-    else:
-        report["http_result"] = "response_unknown"
-        report["response_validation"] = "not_observed"
-
-    response_message = None
-    if existing_intent is None:
+        write_intent(intent_path, expected_intent)
         report["send_attempts"] = 1
         try:
             status, response = request(origin, "POST", endpoint, token=token, payload={
@@ -303,21 +289,8 @@ def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = 
                 report["response_validation"] = "mismatch"
 
     # This is the only post-write request. It is read-only and never triggers a resend.
-    try:
-        status, after = request(origin, "GET", recovery_endpoint, token=token)
-    except (InvalidResponse, OSError, TimeoutError, http.client.HTTPException):
-        report["business_result"] = "readback_unknown"
-        return report
-    after_items = recovery_items(after)
-    if status != 200 or after_items is None:
-        report["business_result"] = "readback_failed"
-        return report
-    report.update(classify_readback(after_items, run_id=run_id,
-                                    conversation_id=conversation_id, sender_id=sender_id,
-                                    client_id=client_id,
-                                    response_message_id=(response_message.get("message_id")
-                                                         if report["response_validation"] == "matched"
-                                                         and isinstance(response_message, dict) else None)))
+    phase = "recovery" if report["http_result"] == "response_unknown" else "post_write"
+    report["business_result"] = read_by_client_id(request, token, recovery_endpoint, report, phase)
     if (report["http_result"] == "confirmed_success"
             and report["response_validation"] == "matched"
             and report["business_result"] == "message_present_once"):
@@ -368,7 +341,7 @@ def write_receipt(path: Path, report: dict) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture", required=True, type=Path)
-    parser.add_argument("--intent", type=Path, help="Private, write-once intent marker for message POST recovery")
+    parser.add_argument("--intent", required=True, type=Path, help="Private, write-once intent marker for message POST recovery")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     os.umask(0o077)

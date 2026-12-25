@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from scripts.send_foreground_fixture_message import SendError, send_once, validate_fixture
@@ -42,6 +43,73 @@ def item():
 
 
 class ForegroundMessageSenderTest(unittest.TestCase):
+    def send(self, request):
+        with tempfile.TemporaryDirectory() as directory:
+            return send_once(fixture(), request=request, intent_path=Path(directory) / "intent.json")
+
+    def test_missing_intent_path_prevents_any_request(self):
+        request = Mock(return_value=(503, {}))
+        with self.assertRaisesRegex(SendError, "intent_path_required"):
+            send_once(fixture(), request=request)
+        request.assert_not_called()
+
+    def test_ambiguous_preflight_never_authorizes_post(self):
+        login = (200, {"user": {"user_id": SENDER}, "access_token": "fixture-only"})
+        for before in ({"items": []}, {"found": False}, {"found": False, "message": item()},
+                       {"found": False, "message": None, "items": []}, {"found": True, "message": None},
+                       {"found": False, "message": None, "messages": [item()]},
+                       {"found": False, "message": None, "event_id": "event"}):
+            with self.subTest(before=before):
+                request = Mock(side_effect=[login, (200, before), (201, {}), (200, before)])
+                result = self.send(request)
+                self.assertEqual(request.call_count, 2)
+                self.assertEqual(result["send_attempts"], 0)
+                self.assertEqual(result["business_result"], "preflight_read_failed")
+
+    def test_intent_sync_failure_stops_before_post_and_cleans_temporary_file(self):
+        login = (200, {"user": {"user_id": SENDER}, "access_token": "fixture-only"})
+        request = Mock(side_effect=[login, (200, {"found": False, "message": None})])
+        with tempfile.TemporaryDirectory() as directory:
+            intent = Path(directory) / "intent.json"
+            with patch("scripts.send_foreground_fixture_message.os.fsync", side_effect=OSError()), self.assertRaises(OSError):
+                send_once(fixture(), request=request, intent_path=intent)
+            self.assertEqual(request.call_count, 2)
+            self.assertEqual(list(intent.parent.iterdir()), [])
+
+    def test_existing_intent_with_negative_recovery_never_sends_again(self):
+        login = (200, {"user": {"user_id": SENDER}, "access_token": "fixture-only"})
+        absent = (200, {"found": False, "message": None})
+        with tempfile.TemporaryDirectory() as directory:
+            intent = Path(directory) / "intent.json"
+            first = Mock(side_effect=[login, absent, TimeoutError(), absent])
+            send_once(fixture(), request=first, intent_path=intent)
+            restart = Mock(side_effect=[login, absent])
+            result = send_once(fixture(), request=restart, intent_path=intent)
+            self.assertEqual(restart.call_args.args[1], "GET")
+            self.assertEqual(result["send_attempts"], 0)
+            self.assertEqual(result["business_result"], "message_absent")
+            self.assertNotEqual(result["overall"], "passed")
+
+    def test_missing_soft_delete_or_malformed_message_id_fails_both_checks(self):
+        sent = item()
+        login = (200, {"user": {"user_id": SENDER}, "access_token": "fixture-only"})
+        for field in ("deleted_at", "message_id"):
+            malformed = sent.copy()
+            if field == "deleted_at":
+                del malformed[field]
+            else:
+                malformed[field] = [sent[field]]
+            for response, readback in ((malformed, sent), (sent, malformed)):
+                with self.subTest(field=field, bad_response=response is malformed):
+                    request = Mock(side_effect=[login, (200, {"found": False, "message": None}),
+                                                (201, {"message": response}), (200, {"found": True, "message": readback})])
+                    result = self.send(request)
+                    self.assertNotEqual(result["overall"], "passed")
+                    if response is malformed:
+                        self.assertEqual(result["response_validation"], "mismatch")
+                    else:
+                        self.assertEqual(result["business_result"], "identity_or_content_mismatch")
+
     def test_confirmed_single_send_and_readback_passes(self):
         sent = item()
         calls = []
@@ -55,7 +123,9 @@ class ForegroundMessageSenderTest(unittest.TestCase):
                 return 200, {"found": found, "message": sent if found else None}
             return 201, {"message": sent}
 
-        result = send_once(fixture(), request=request)
+        result = self.send(request)
+        self.assertEqual(result["by_client_id"]["preflight"], {"http_status": 200, "found": False})
+        self.assertEqual(result["by_client_id"]["post_write"]["message_id"], sent["message_id"])
         self.assertEqual(result["overall"], "passed")
         self.assertEqual(result["http_result"], "confirmed_success")
         self.assertEqual(result["business_result"], "message_present_once")
@@ -79,7 +149,8 @@ class ForegroundMessageSenderTest(unittest.TestCase):
                 raise TimeoutError()
             return 200, {"found": post_calls != 0, "message": sent if post_calls else None}
 
-        result = send_once(fixture(), request=request)
+        result = self.send(request)
+        self.assertEqual(result["by_client_id"]["recovery"]["message_id"], sent["message_id"])
         self.assertEqual(post_calls, 1)
         self.assertEqual(result["http_result"], "response_unknown")
         self.assertEqual(result["business_result"], "message_present_once")
@@ -97,7 +168,7 @@ class ForegroundMessageSenderTest(unittest.TestCase):
                 raise TimeoutError()
             return 200, {"found": False, "message": None}
 
-        result = send_once(fixture(), request=request)
+        result = self.send(request)
         self.assertEqual(post_calls, 1)
         self.assertEqual(result["http_result"], "response_unknown")
         self.assertEqual(result["business_result"], "message_absent")
@@ -118,6 +189,7 @@ class ForegroundMessageSenderTest(unittest.TestCase):
                 if method == "GET":
                     return 200, {"found": posted, "message": sent if posted else None}
                 self.assertTrue(intent.is_file(), "intent must exist before message POST")
+                self.assertEqual(intent.stat().st_mode & 0o777, 0o600)
                 value = json.loads(intent.read_text())
                 self.assertEqual(value["send_outcome"], "unknown")
                 self.assertEqual(value["client_message_id"], sent["client_message_id"])
@@ -140,7 +212,10 @@ class ForegroundMessageSenderTest(unittest.TestCase):
                     f"/messages/by-client-id/autotest-ios-foreground-{RUN}"))
                 return 200, {"found": True, "message": sent}
 
+            original = intent.read_bytes()
             recovered = send_once(fixture(), request=second_request, intent_path=intent)
+            self.assertEqual(intent.read_bytes(), original)
+            self.assertEqual(set(recovered["by_client_id"]), {"recovery"})
             self.assertEqual(recovered["intent"], "recovery_only")
             self.assertEqual(recovered["overall"], "inconclusive_http_unknown_state_confirmed")
             self.assertEqual(recovered["send_attempts"], 0)
@@ -160,7 +235,7 @@ class ForegroundMessageSenderTest(unittest.TestCase):
                 return 201, {"message": response}
             return 200, {"found": posts != 0, "message": readback if posts else None}
 
-        result = send_once(fixture(), request=request)
+        result = self.send(request)
         self.assertEqual(posts, 1)
         self.assertEqual(result["business_result"], "message_id_mismatch")
         self.assertNotEqual(result["overall"], "passed")
@@ -181,11 +256,11 @@ class ForegroundMessageSenderTest(unittest.TestCase):
                         return 201, {"message": response}
                     return 200, {"found": posts != 0, "message": readback if posts else None}
 
-                result = send_once(fixture(), request=request)
+                result = self.send(request)
                 self.assertEqual(result["business_result"], "identity_or_content_mismatch")
                 self.assertNotEqual(result["overall"], "passed")
 
-    def test_same_text_with_wrong_client_id_does_not_block_new_send(self):
+    def test_wrong_client_id_from_by_client_id_stops_before_post(self):
         sent = item()
         wrong = {**sent, "client_message_id": "other-run-client-id"}
         posts = 0
@@ -197,11 +272,11 @@ class ForegroundMessageSenderTest(unittest.TestCase):
             if method == "POST":
                 posts += 1
                 return 201, {"message": sent}
-            return 200, {"found": posts != 0, "message": sent if posts else None}
+            return 200, {"found": True, "message": wrong}
 
-        result = send_once(fixture(), request=request)
-        self.assertEqual(posts, 1)
-        self.assertEqual(result["overall"], "passed")
+        result = self.send(request)
+        self.assertEqual(posts, 0)
+        self.assertEqual(result["business_result"], "identity_or_content_mismatch")
 
     def test_existing_run_message_blocks_a_second_post(self):
         sent = item()
@@ -215,7 +290,7 @@ class ForegroundMessageSenderTest(unittest.TestCase):
                 return 201, {"message": sent}
             return 200, {"found": True, "message": sent}
 
-        result = send_once(fixture(), request=request)
+        result = self.send(request)
         self.assertEqual(posts, [])
         self.assertEqual(result["send_attempts"], 0)
         self.assertEqual(result["business_result"], "run_message_already_present")
@@ -235,9 +310,9 @@ class ForegroundMessageSenderTest(unittest.TestCase):
                 return 200, {"found": False, "message": None}
             return 200, {"items": [sent, {**sent, "message_id": str(uuid4())}]}
 
-        result = send_once(fixture(), request=request)
+        result = self.send(request)
         self.assertEqual(posts, 1)
-        self.assertEqual(result["business_result"], "duplicate_messages")
+        self.assertEqual(result["business_result"], "readback_failed")
         self.assertNotEqual(result["overall"], "passed")
 
     def test_preflight_read_failure_prevents_post(self):
@@ -251,7 +326,7 @@ class ForegroundMessageSenderTest(unittest.TestCase):
                 return 201, {"message": item()}
             raise OSError()
 
-        result = send_once(fixture(), request=request)
+        result = self.send(request)
         self.assertEqual(posts, [])
         self.assertEqual(result["send_attempts"], 0)
         self.assertEqual(result["business_result"], "preflight_read_unknown")
