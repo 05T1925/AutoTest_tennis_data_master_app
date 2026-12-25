@@ -1,10 +1,12 @@
 import re
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from uuid import uuid4
 
+from scripts import run_ios_expo_go_fixture_flow as runner
 from scripts.run_ios_expo_go_fixture_flow import (
     FLOWS, FlowError, artifact_reference, flow_environment, junit_summary,
 )
@@ -55,11 +57,40 @@ class ExpoGoFixtureFlowTest(unittest.TestCase):
 
     def test_expo_receiver_requires_guest_login_and_empty_chat_without_clearing_host(self):
         flow = FLOWS["message-b-ready"][0].read_text()
-        self.assertNotRegex(flow, "clearState|launchApp|open-empty-chat|获取验证码")
-        self.assertLess(flow.index("MAESTRO_API_PORT"), flow.index("inputText"))
-        self.assertLess(flow.index("Mobile B ${MAESTRO_RUN_ID}"), flow.index("player-messages-tab"))
+        login = FLOWS["message-list-ready"][0].read_text()
+        self.assertIn("runFlow: ios-message-list-ready.yaml", flow)
+        self.assertNotRegex(login + flow, "clearState|launchApp|open-empty-chat|获取验证码")
+        self.assertLess(login.index("MAESTRO_API_PORT"), login.index("inputText"))
+        self.assertLess(login.index("Mobile B ${MAESTRO_RUN_ID}"), login.index("player-messages-tab"))
+        self.assertNotIn("tapOn:", login.split("player-messages-tab")[1])
         self.assertIn("开始和 TA 聊聊网球吧。", flow)
         self.assertIn("^${MAESTRO_FIXTURE_PEER}$", flow)
+
+    def test_unread_stages_never_send_from_the_ui(self):
+        for stage in runner.UNREAD_STAGES:
+            flow, role, peer = FLOWS[stage]
+            self.assertEqual(role, "B" if stage == "message-list-ready" else None)
+            self.assertEqual(peer, "A")
+            content = flow.read_text()
+            self.assertNotRegex(content, "发送消息|clearState|launchApp|point:")
+            self.assertIn("takeScreenshot: " + stage, content)
+        self.assertNotIn("tapOn", FLOWS["message-list-unread"][0].read_text())
+
+    def test_failed_ui_and_interruption_never_advance_to_the_next_action(self):
+        for index in range(5):
+            with self.subTest(index=index), tempfile.TemporaryDirectory() as tmp:
+                events = []
+                def stage(name):
+                    events.append(name)
+                    return (int(name == runner.UNREAD_STAGES[index]), Path(tmp))
+                send = Mock(return_value="test-id")
+                with patch.object(runner, "send_message", send), patch.object(runner, "verify_read") as verify, \
+                        patch.object(runner.time, "sleep"), patch.object(runner, "write_private"):
+                    code, _ = runner.run_unread(stage, Mock(), Path(tmp), fixture(), Path(tmp), {}, "sim")
+                self.assertEqual(code, 1)
+                self.assertEqual(events, list(runner.UNREAD_STAGES[:index+1]))
+                self.assertEqual(send.call_count, int(index > 0))
+                self.assertEqual(verify.call_count, index)
 
     def test_guest_profile_recovery_checks_endpoint_before_fixture_login(self):
         value = fixture()

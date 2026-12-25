@@ -1,0 +1,42 @@
+appId: host.exp.Exponent
+name: Verify B and stay on the message list in Expo Go
+---
+- assertNotVisible: '^Bottom Sheet$'
+- runFlow:
+    when:
+      visible: '^推荐$'
+    commands:
+      - tapOn: '^我的, tab, 5 of 5$'
+      - assertVisible: '^登录后使用我的页$'
+      - tapOn: '^登录 / 注册$'
+- extendedWaitUntil:
+    visible: '^登录网球账户$'
+    timeout: 10000
+- assertVisible: '^API http://127[.]0[.]0[.]1:${MAESTRO_API_PORT}$'
+- tapOn: '^请输入手机号$'
+- inputText: '${MAESTRO_FIXTURE_PHONE}'
+- tapOn:
+    id: '^login-verification-code$'
+- inputText: '${MAESTRO_FIXTURE_CODE}'
+- tapOn: '^登录网球账户$'
+- tapOn: '^登录 / 注册$'
+- extendedWaitUntil:
+    visible: '^(推荐|编辑资料)$'
+    timeout: 15000
+- runFlow:
+    when:
+      visible: '^推荐$'
+    commands:
+      - tapOn: '^我的, tab, 5 of 5$'
+- assertVisible: '^编辑资料$'
+- assertVisible: '^Mobile B ${MAESTRO_RUN_ID}$'
+- takeScreenshot: receiver-profile
+- tapOn:
+    id: '^player-messages-tab$'
+- extendedWaitUntil:
+    visible: '^打开与${MAESTRO_FIXTURE_PEER}的聊天，长按管理置顶、静音和隐藏$'
+    timeout: 15000
+- assertVisible: '^搜索聊天$'
+- assertNotVisible: '^搜索聊天记录$'
+- assertNotVisible: '^输入消息$'
+- takeScreenshot: message-list-ready

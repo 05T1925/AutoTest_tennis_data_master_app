@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import sys
@@ -23,10 +24,17 @@ sys.path.insert(0, str(ROOT))
 from scripts.activity_delete import FlowError, require_activity_dialog, require_activity_row, require_profile_training_tab
 from scripts.agent_cli_step import AgentStepError, capture_hierarchy, capture_screenshot, require_single_booted_simulator
 from scripts.device_lock import DeviceBusy, claim_devices, device_fds, validate as validate_device
+from scripts.inspect_single_run import (
+    ACTIVITY, FOREGROUND, UNREAD, UNREAD_STAGES, validate_chat_ui, validate_unread_ui,
+)
+from scripts.run_manifest import ManifestError
+from scripts.run_single_experiment import RunRecorder
 from scripts.send_foreground_fixture_message import (
-    AlreadyPublished, SendError, fixture_lifecycle_directory, validate_fixture, write_receipt,
+    AlreadyPublished, SendError, fixture_lifecycle_directory, send_once, validate_fixture, write_receipt,
 )
 from scripts.verify_activity_state import FixtureError, local_database, require_same_activity, verify_fixture_state
+from scripts.verify_foreground_fixture_message import VerifyError, verify as verify_message
+from scripts.verify_message_read_state import STAGES as READ_POINTS, verify as verify_read
 from probe_activity_api import ProbeFailure, read_activity_state, request, verify_profile_activity
 
 FLOWS = {
@@ -38,6 +46,8 @@ FLOWS = {
     "activity-delete": (ROOT / "maestro/ios-activity-delete.yaml", None, None),
     "message-b-ready": (ROOT / "maestro/ios-message-b-ready.yaml", "B", "A"),
     "message-b-receive": (ROOT / "maestro/message/b-receive.yaml", None, "A"),
+    **{name: (ROOT / f"maestro/ios-{name}.yaml", "B" if name == "message-list-ready" else None, "A")
+       for name in UNREAD_STAGES},
 }
 
 
@@ -323,9 +333,138 @@ def delete_activity(fixture, save_dir, activity_id, metadata, env, run_dir, open
     return summary
 
 
+def simulator_identity(device, env):
+    require_single_booted_simulator(device, env)
+    def simctl(*args):
+        return subprocess.check_output(["xcrun", "simctl", *args], env=env, timeout=30,
+                                       pass_fds=device_fds(), text=True).strip()
+
+    inventory = json.loads(simctl("list", "devices", "booted", "--json"))["devices"]
+    matches = [(runtime, row) for runtime, rows in inventory.items() for row in rows
+               if row["udid"].upper() == device and row["isAvailable"] and row["state"] == "Booted"]
+    if len(matches) != 1 or ".iOS-" not in matches[0][0]:
+        raise FlowError("simulator_identity_mismatch")
+    runtime, row = matches[0]
+    app_id = "host.exp.Exponent"
+    bundle = Path(simctl("get_app_container", device, app_id, "app"))
+    info = plistlib.loads((bundle / "Info.plist").read_bytes())
+    version = info["CFBundleShortVersionString"]
+    if info["CFBundleIdentifier"] != app_id or not version.startswith("54."):
+        raise FlowError("expo_go_sdk_mismatch")
+    return {"name": row["name"], "runtime": runtime, "version": version, "build": info["CFBundleVersion"],
+            "maestro": "2.14.0", "container": bundle.parent.name}
+
+
+def send_message(recorder, fixture, fixture_path, directory, env, device):
+    require_single_booted_simulator(device, env)
+    if read_fixture(fixture_path) != fixture:
+        raise FlowError("fixture_changed")
+    _, tree = capture_hierarchy(device, directory / "before-send.json", env)
+    validate_unread_ui("message-list-ready", tree, fixture["run_id"])
+    require_single_booted_simulator(device, env)
+    intent = directory / "intent.json"
+    result = send_once(fixture, intent_path=intent)
+    write_private(directory / "send.json", result)
+    recorder.collect()
+    if result["overall"] != "passed" or result["send_attempts"] != 1:
+        raise FlowError("message_outcome_requires_read_only_recovery")
+    message_id = result["message_id"]
+    proof = verify_message(fixture_path, expected_message_id=message_id)
+    write_private(directory / "database.json", proof)
+    recorder.collect()
+    return message_id
+
+
+def run_unread(stage, recorder, directory, fixture, fixture_path, env, device):
+    message_id = None
+    for name, point in zip(UNREAD_STAGES, READ_POINTS, strict=True):
+        code, path = stage(name)
+        if code:
+            return code, path
+        try:
+            snapshot = verify_read(fixture_path, point, expected_message_id=message_id)
+        except (VerifyError, FixtureError, psycopg.Error, SendError, OSError, ValueError) as error:
+            write_private(directory / f"read-{point}.json", {
+                "status": "failed", "run_id": fixture["run_id"], "stage": point,
+                "error": str(error) if isinstance(error, VerifyError) else type(error).__name__,
+            })
+            recorder.collect()
+            raise
+        write_private(directory / f"read-{point}.json", snapshot)
+        recorder.collect()
+        if point == "baseline":
+            message_id = send_message(recorder, fixture, fixture_path, directory, env, device)
+            # The list polls every eight seconds and its accessible label can hide the preview.
+            time.sleep(17)
+    return 0, directory
+
+
+def activity_proof(fixture, stage, folder, activity_id):
+    dsn, database = local_database()
+    title = f"AutoTest private practice {fixture['run_id']}"
+    if stage == "activity-save-detail":
+        proof = verify_fixture_state(dsn, database, fixture, title, "activity_exists_private")
+        write_private(folder / "create-receipt.json", proof)
+        return proof["activity_id"]
+    proof = verify_fixture_state(dsn, database, fixture, title, "activity_soft_deleted")
+    require_same_activity(proof, activity_id)
+    rows, videos = read_activity_state(dsn, fixture["schema"], activity_id=activity_id)
+    if (len(rows) != 1 or videos or tuple(rows[0][:5]) != (
+            activity_id, proof["owner_user_id"], "casual_hit", "private", title) or not rows[0][5]):
+        raise FlowError("activity_by_id_mismatch")
+    write_private(folder.parent / "verified-by-id.json", {**proof, "count": 1, "deleted_at": str(rows[0][5])})
+    return activity_id
+
+
+def execute_stage(recorder, stage, fixture, env, identity, save_dir, activity_id, open_prompt):
+    device = identity["device_id"]
+    flow = FLOWS[stage][0]
+    flow_env = flow_environment(fixture, stage, env)
+    require_single_booted_simulator(device, flow_env)
+    directory = Path(tempfile.mkdtemp(prefix=f"{fixture['run_id']}-{stage}.", dir=recorder.run_dir))
+    receipt = {**identity, "stage": stage, "status": "failed", "junit": artifact_reference(directory / "junit.xml"),
+               "maestro_log": artifact_reference(directory / "maestro.log")}
+    receipt.update(recorder.begin_attempt(stage, flow, stage_dir=directory, identity=receipt))
+    started = time.monotonic()
+    try:
+        if stage == "activity-open-training":
+            _, tree = capture_hierarchy(device, directory / "profile.json", flow_env)
+            require_profile_training_tab(tree, fixture["run_id"])
+        if stage == "activity-save-detail":
+            check_empty_before_save(fixture, directory)
+        if stage == "activity-delete":
+            receipt["activity_id"] = activity_id
+            summary = delete_activity(fixture, save_dir, activity_id, receipt, flow_env, directory, open_prompt)
+        else:
+            summary = run_maestro(flow, directory, flow_env, device)
+            receipt["junit_summary"] = summary
+        if stage == "activity-save-detail" or (stage == "activity-delete" and summary["status"] == "passed"):
+            receipt["activity_id"] = activity_proof(fixture, stage, directory, activity_id)
+        require_single_booted_simulator(device, flow_env)
+        if stage == "activity-open-training" and summary["status"] == "passed":
+            _, tree = capture_hierarchy(device, directory / "training.json", flow_env)
+            require_activity_row(tree, fixture["run_id"])
+        if stage.startswith("message-"):
+            _, tree = capture_hierarchy(device, directory / "hierarchy.json", flow_env)
+            if summary["status"] == "passed":
+                if stage in UNREAD_STAGES:
+                    receipt["observation"] = validate_unread_ui(stage, tree, fixture["run_id"])
+                else:
+                    validate_chat_ui(tree, fixture["run_id"], empty=stage == "message-b-ready")
+        receipt["status"] = summary["status"]
+    except (FlowError, AgentStepError, FixtureError, ManifestError, SendError, VerifyError) as error:
+        receipt["reason"] = str(error)
+        raise
+    finally:
+        receipt["duration_ms"] = round((time.monotonic() - started) * 1000)
+        write_private(directory / "receipt.json", receipt)
+        recorder.finish_attempt(receipt["attempt_id"])
+    return (0 if receipt["status"] == "passed" else 1), directory
+
+
 def run(app_repo: Path, fixture_path: Path, device: str, stage: str, artifacts_root: Path,
         *, fixture: Optional[dict] = None, save_dir=None, activity_id=None, open_prompt=None) -> tuple[int, Path]:
-    if stage not in FLOWS:
+    if stage not in FLOWS and stage != "message-unread":
         raise FlowError("flow_not_allowlisted")
     device = validate_device("ios", device)
     if fixture is None:
@@ -358,61 +497,54 @@ def run(app_repo: Path, fixture_path: Path, device: str, stage: str, artifacts_r
         raise FlowError(f"metro_preflight_failed_exit_{target.returncode}:{detail}")
     if target.stdout.strip() != "host.exp.Exponent":
         raise FlowError("metro_app_id_mismatch")
-    flow, _, _ = FLOWS[stage]
-    artifacts_root = artifacts_root.expanduser().resolve()
-    artifacts_root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(artifacts_root, 0o700)
-    run_dir = Path(tempfile.mkdtemp(prefix=f"{fixture['run_id']}-{stage}.", dir=artifacts_root))
-    os.chmod(run_dir, 0o700)
-    junit = run_dir / "junit.xml"
-    result_path = run_dir / "maestro.log"
+    lifecycle = fixture_lifecycle_directory(fixture)
+    artifacts_root = artifacts_root.expanduser().absolute()
+    if artifacts_root.resolve() != artifacts_root:
+        raise FlowError("unsafe_artifact_root")
+    if stage == "message-unread" and (lifecycle / "single-run.json").exists():
+        raise FlowError("existing_experiment_requires_inspection")
     maestro = env.get("MAESTRO_BIN")
     if not maestro or not Path(maestro).is_file():
         raise FlowError("maestro_bin_missing")
     version = subprocess.run([maestro, "--version"], env=env, capture_output=True, text=True, timeout=20)
     if version.returncode or version.stdout.strip() != "2.14.0":
         raise FlowError("maestro_2_14_0_required")
-    flow_env = flow_environment(fixture, stage, env)
+    env.pop("TENNIS_MOBILE_TEST_DSN", None)
+    task = ACTIVITY if stage.startswith("activity-") else FOREGROUND
+    if stage == "message-unread":
+        task = UNREAD
     try:
         with claim_devices("ios", [device], request_id=f"{fixture['run_id']}:{stage}"):
-            require_single_booted_simulator(device, flow_env)
-            identity = metro_identity(app_repo, metro_port, origin, flow_env)
-            started = time.monotonic()
-            receipt = {
-                "run_id": fixture["run_id"], "schema": fixture["schema"], "stage": stage,
-                "device_alias": env.get("IOS_DEVICE_ALIAS", "dedicated-ios-simulator"),
-                "device_id": device, "app_id": "host.exp.Exponent", "metro": identity,
-                "api_origin": origin, "product_commit": subprocess.check_output(
+            installed = simulator_identity(device, env)
+            metro = metro_identity(app_repo, metro_port, origin, env)
+            identity = {
+                "run_id": fixture["run_id"], "schema": fixture["schema"], "simulator": installed,
+                "device_alias": env.get("IOS_DEVICE_ALIAS", installed["name"]), "device_id": device,
+                "app_id": "host.exp.Exponent", "metro": metro, "api_origin": origin,
+                "product_commit": subprocess.check_output(
                     ["git", "rev-parse", "HEAD"], cwd=app_repo, text=True, timeout=5).strip(),
                 "autotest_commit": subprocess.check_output(
                     ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=5).strip(),
-                "junit": artifact_reference(junit), "maestro_log": artifact_reference(result_path),
-                "status": "failed",
             }
-            try:
-                if stage == "activity-open-training":
-                    _, tree = capture_hierarchy(device, run_dir / "profile.json", flow_env)
-                    require_profile_training_tab(tree, fixture["run_id"])
-                if stage == "activity-save-detail":
-                    check_empty_before_save(fixture, run_dir)
-                if stage == "activity-delete":
-                    receipt["activity_id"] = activity_id
-                    summary = delete_activity(fixture, save_dir, activity_id, receipt, flow_env, run_dir, open_prompt)
-                else:
-                    summary = run_maestro(flow, run_dir, flow_env, device)
-                    receipt["junit_summary"] = summary
-                if stage == "activity-open-training" and summary["status"] == "passed":
-                    capture_hierarchy(device, run_dir / "training.json", flow_env)
-                receipt["status"] = summary["status"]
-            except (FlowError, AgentStepError, FixtureError) as error:
-                receipt["reason"] = str(error)
-                raise
-            finally:
-                receipt["duration_ms"] = round((time.monotonic() - started) * 1000)
-                write_private(run_dir / "receipt.json", receipt)
+            manifest = artifacts_root / "manifest.json"
+            if manifest.exists():
+                recorder = RunRecorder(manifest)
+                if recorder.lifecycle != lifecycle or recorder.manifest["task"] != task:
+                    raise FlowError("experiment_identity_mismatch")
+                recorder.collect()
+            else:
+                recorder = RunRecorder.start(artifacts_root, task=task, fixture=fixture, device=device,
+                    alias=identity["device_alias"], metro=metro, product_commit=identity["product_commit"],
+                    autotest_commit=identity["autotest_commit"], reused_save=save_dir, simulator=installed)
+
+            def run_stage(name):
+                return execute_stage(recorder, name, fixture, env, identity, save_dir, activity_id, open_prompt)
+
+            if task == UNREAD:
+                return run_unread(run_stage, recorder, artifacts_root, fixture, fixture_path, env, device)
+            return run_stage(stage)
     except DeviceBusy:
         raise FlowError("device_busy") from None
-    return (0 if summary["status"] == "passed" else 1), run_dir
 
 
 def main() -> int:
@@ -420,21 +552,22 @@ def main() -> int:
     parser.add_argument("--app-repo", required=True, type=Path)
     parser.add_argument("--fixture", required=True, type=Path)
     parser.add_argument("--device", required=True)
-    parser.add_argument("--stage", required=True, choices=tuple(FLOWS))
+    parser.add_argument("--stage", required=True, choices=tuple(s for s in FLOWS if s not in UNREAD_STAGES) + ("message-unread",))
     parser.add_argument("--save-dir", type=Path, help="Original UI save folder containing create-receipt.json")
     parser.add_argument("--activity-id", help="ID from the original read-only creation receipt")
     parser.add_argument("--open-prompt", type=Path, help="Prior stage directory for an unconfirmed, still-open alert")
-    parser.add_argument("--artifacts", type=Path, default=ROOT / "artifacts/ios-run/expo-go-fixture")
+    parser.add_argument("--artifacts", type=Path, help="One private directory per run, shared by all its stages")
     args = parser.parse_args()
     os.umask(0o077)
     try:
         fixture = read_fixture(args.fixture)
-        code, path = run(args.app_repo, args.fixture, args.device, args.stage, args.artifacts,
+        directory = args.artifacts or ROOT / "artifacts/ios-run" / ("single-" + fixture["run_id"])
+        code, path = run(args.app_repo, args.fixture, args.device, args.stage, directory,
                          fixture=fixture, save_dir=args.save_dir, activity_id=args.activity_id, open_prompt=args.open_prompt)
     except (psycopg.Error, http.client.HTTPException, KeyError, TypeError) as error:
         print(f"Expo Go fixture flow stopped ({type(error).__name__}).", file=sys.stderr)
         return 1
-    except (FlowError, AgentStepError, FixtureError, SendError, OSError, subprocess.SubprocessError, ValueError) as error:
+    except (FlowError, AgentStepError, FixtureError, SendError, VerifyError, OSError, subprocess.SubprocessError, ValueError) as error:
         print(f"Expo Go fixture flow stopped ({type(error).__name__}: {error}).", file=sys.stderr)
         return 1
     print(json.dumps({"stage": args.stage, "run_id": fixture["run_id"],

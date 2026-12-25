@@ -1,0 +1,16 @@
+appId: host.exp.Exponent
+name: message-list-return
+---
+- assertVisible: '^${MAESTRO_FIXTURE_PEER}$'
+- assertVisible: '^搜索聊天记录$'
+- extendedWaitUntil:
+    visible: '^${MAESTRO_FIXTURE_MESSAGE}$'
+    timeout: 20000
+- tapOn: '^返回$'
+- extendedWaitUntil:
+    visible: '^打开与${MAESTRO_FIXTURE_PEER}的聊天，长按管理置顶、静音和隐藏$'
+    timeout: 20000
+- assertVisible: '^搜索聊天$'
+- assertNotVisible: '^搜索聊天记录$'
+- assertNotVisible: '^输入消息$'
+- takeScreenshot: message-list-return
