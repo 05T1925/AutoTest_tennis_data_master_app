@@ -231,7 +231,21 @@ fixture_flow() {
 }
 ~~~
 
-**Activity。** 已有保存收据时直接使用原 `SAVE_DIR` 和 `ACTIVITY_ID`。全新 run 才从游客页执行 `fixture_flow activity-prepare`，确认私有对打表单后单次执行 `fixture_flow activity-save-detail`。将后者输出的阶段目录设为 `SAVE_DIR`。无论保存退出码如何先只读核验，首次创建收据时用私有、禁止覆盖的输出方式。
+每个新 fixture 独占一个 `RUN_ARTIFACTS`，建议设为 `$PWD/artifacts/ios-run/single-$RUN_ID`。首次执行前写入 `manifest.json` 和生命周期目录的 `single-run.json`，每次尝试先写 `attempt-start.json`，结束后归集 `receipt.json`、JUnit、截图和页面树。新窗口先按 run_id 离线查看。存在同名 run 时用 `--manifest` 指定，外部证据目录须显式传入 `--root`。
+
+~~~bash
+.venv/bin/python scripts/single_plan.py feature-map
+.venv/bin/python scripts/single_plan.py doctor --inventory "$INVENTORY" --device "$IOS_DEVICE_ID"
+.venv/bin/python scripts/single_plan.py plan --changed 'app/app/(tabs)/messages.tsx' 'app/app/chat/[id].tsx'
+.venv/bin/python scripts/single_plan.py resume "$RUN_ID"
+.venv/bin/python scripts/inspect_single_run.py --run-id "$RUN_ID"
+~~~
+
+`INVENTORY` 是先前保存的 `xcrun simctl list devices --json`。doctor 只读本机工具与快照。plan 按仓库相对路径给出命中原因、前置、判据、缺口和未映射文件。resume 可加 `--inventory`、`--device` 和 `--build-id` 比较现场，始终禁止重放。inspect 的 `passed` 要求 UI、API、数据库和清理均成立。旧材料缺失的历史摘要标作 `observed_only`。
+
+**未读回归。** 使用新 iOS fixture，在对应 Metro 的游客首页执行一次 `fixture_flow message-unread`。入口持有设备锁，核对 B 的列表和空会话，A 通过 API 发送一次。列表刷新、首次进入、返回、重进分别产生 JUnit、截图和树。`read-{baseline,unread,read,returned,reentered}.json` 记录五次独立只读快照。数字仅在本轮目标行内有效，行内容聚合时查看 `observations` 中的 `unobserved` 与原始截图。失败后停止，先检查 intent、实际到达记录和业务 ID。
+
+**Activity。** 已有保存收据时直接使用原 `SAVE_DIR` 和 `ACTIVITY_ID`。全新 run 才从游客页执行 `fixture_flow activity-prepare`，确认私有对打表单后单次执行 `fixture_flow activity-save-detail`。将后者输出的阶段目录设为 `SAVE_DIR`。入口会自动生成 `create-receipt.json`。若保存异常退出且缺少该文件，先检查原始意图，再只读核验。
 
 ~~~bash
 (
@@ -258,11 +272,19 @@ fixture_flow activity-delete --save-dir "$SAVE_DIR" --activity-id "$ACTIVITY_ID"
   --intent "$RUN_ARTIFACTS/intent.json" --output "$RUN_ARTIFACTS/send.json"
 ~~~
 
-成功后执行 `fixture_flow message-b-receive`，并独立验证持久化。已有 intent 的恢复必须沿用原 intent 路径、另存恢复收据。认证后仅查询 by-client-id，消息派发次数应为 0。写结果未知时保留首次失败。
+成功后执行 `fixture_flow message-b-receive`，并独立验证持久化。发送器将唯一意图保存在 fixture 生命周期目录，`--intent` 是私有副本。服务端在 `message-posts.jsonl` 独立记录目标端点的请求数。换目录、工作区或窗口时，已有意图只允许认证后查询 by-client-id，另存 `recovery.json`，消息派发次数应为 0。旧协议只能凭已核实的原 intent 回查。原始 HTTP 未知时仍保留首次失败。
 
 ~~~bash
 .venv/bin/python scripts/verify_foreground_fixture_message.py --fixture "$FIXTURE_FILE" \
   --message-id "$MESSAGE_ID" --output "$RUN_ARTIFACTS/database.json"
 ~~~
 
-两种场景均需在证据收集完成后停止该轮 fixture，使用上文 `check-cleanup` 对原始 TMPDIR 与 schema 独立回读。
+**归集与清理。** 三种场景先归集收据。只停止本轮 fixture，等进程退出后再独立检查原始 TMPDIR 与 schema。finalize 仅归集新版 manifest 并复核。历史归档只使用 inspect 或 resume。
+
+~~~bash
+.venv/bin/python scripts/run_single_experiment.py collect --manifest "$RUN_ARTIFACTS/manifest.json"
+# 在 fixture 终端停止该进程并确认退出后继续
+.venv/bin/python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" \
+  check-cleanup "$RUN_ID" --tmp-root "$FIXTURE_TMP_ROOT" --output "$RUN_ARTIFACTS/cleanup.json"
+.venv/bin/python scripts/run_single_experiment.py finalize --manifest "$RUN_ARTIFACTS/manifest.json"
+~~~
