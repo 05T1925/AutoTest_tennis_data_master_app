@@ -7,6 +7,14 @@ import os
 from pathlib import Path
 
 
+def _sha256_file(stream) -> bytes:
+    """Return a SHA-256 digest without requiring Python 3.11's file_digest."""
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
+    return digest.digest()
+
+
 def sha256_path(path: Path) -> str:
     path = path.expanduser()
     if path.is_symlink():
@@ -31,7 +39,7 @@ def sha256_path(path: Path) -> str:
         elif child.is_file():
             kind = b"file"
             with child.open("rb") as stream:
-                value = hashlib.file_digest(stream, "sha256").digest()
+                value = _sha256_file(stream)
         else:
             raise ValueError("Artifact contains an unsupported special file.")
         for part in (relative, kind, value):
