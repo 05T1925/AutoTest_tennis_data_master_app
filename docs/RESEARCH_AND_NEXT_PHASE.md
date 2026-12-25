@@ -1,5 +1,20 @@
 # 公司与开源移动端自动化测试调研
 
+## 2026-12-25 Profile 行归属与消息回查
+
+以下路径相对本机 `/Users/lwt/Desktop/`。公司镜像的证据限于文件阅读，未运行镜像的服务、模拟器或测试。
+
+| 镜像与版本 | 读取路径与证据类型 | 与本次实验的关系 |
+| --- | --- | --- |
+| `kwai-mobile-mirror` · `60401bec21b1` | 测试源码 `tests/workbench-page-scope.test.ts`、`tests/workbench-selector-adapter.test.ts`，文档 `docs/runtime-assertions.md`、`docs/ai-recovery-validation.md`，样例源码 `examples/business-http/verify-only-once.mjs` | 核对页面锚点、父子归属和重复目标。查询窗口内的唯一性还要配合写前意图与派发记录。 |
+| `merchant-ai` · `4644bc1a4309` | 架构文档 `docs/mobile-automation-testing.md` 第 89、405–418、468–473 行 | 在设备树上核对 RN testID，动态列表要检查同一行。 |
+| `ios-client` · `1fe57766de41` | XCTest 替身源码 `Tests/gifAgentTests/Tests/Social/Chat/MessageList/Component/KSIMNTChat{Send,Delete}MessageComponentTests.m`，原生测试源码 `gifUIPermissionTests/gifUIPermissionTests.m` | 错会话、禁用和失败回调各有断言。系统弹窗与前台页面分开观察。 |
+| `android-client` · `42da291ad527` | Espresso 源码 `ks-testing/framework-test/src/androidTest/java/com/kwai/BaseEspressoActivityTest.java`，弹窗替身 `ks-testing/live-test/src/main/java/com/yxorp/mock/AlertDialogBuilderMock.java` | 使用资源 ID 后另查执行结果。弹窗替身只证明测试逻辑。 |
+
+KStack 正文仍不可访问，既有记录指向 SSO。本次访问 `android-client/README.md:66` 的接入链接收到 HTTP 302 跳转 SSO 后停止，该链接与历史 KStack 原 URL 的同一性未核实。
+
+公开资料使用项目官方版本。React Native 0.81 文档说明嵌套可访问性，0.81.5 iOS Fabric 源码将 testID 映射到可访问性标识。Maestro 2.14.0 的源码显示选择器使用正则并可能取首项。由此在完整 CLI 树中独立校验唯一性，行内 testID 的点用 `[.]` 匹配。上游证据为文档与源码，本机运行证据见网球项目的 iOS 验收。[RN 文档](https://reactnative.dev/docs/0.81/accessibility) · [RN iOS 源码](https://github.com/facebook/react-native/blob/v0.81.5/packages/react-native/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm#L457) · [Maestro 选择](https://github.com/mobile-dev-inc/Maestro/blob/cli-2.14.0/maestro-client/src/main/java/maestro/Maestro.kt#L538) · [Orchestra 过滤](https://github.com/mobile-dev-inc/Maestro/blob/cli-2.14.0/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt#L1498) · [iOS 验收](IOS_VALIDATION.md)
+
 ## 2026-12-25 本轮只读调研补充
 
 本轮只读取本机已有 checkout 和公开上游文件，没有运行公司参考仓库的设备流程，也没有把内部源码、账号、地址、token、DSN、fixture 或私有设备材料复制进 AutoTest。下面的“证据类型”描述资料本身的来源，不把历史报告、源码阅读或替身结果升级成网球 App 的真实设备通过。

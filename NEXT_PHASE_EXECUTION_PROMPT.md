@@ -1,12 +1,15 @@
-# 下一轮执行提示语 · 让 AI 在 iOS 上逐步操作，并验证首个网球业务
+# 下一轮执行提示语 · iOS 证据恢复与消息前台验收
 
-## c78ae48 后本轮状态（2026-12-24）
+## 从 2026-12-25 最后一次验收继续
 
-## 930c05e 后续复核（本轮）
+先读 `AGENTS.md`、`README.md`、`docs/IOS_VALIDATION.md` 第一节、`docs/AI_MCP_RUNBOOK.md` 和 `docs/FIXTURE_CONTRACTS.md`。核对两仓、远端 `main`、本机私有产物和设备身份。AutoTest 代码已推进到 `04ebaf1` 和 `b9844e8`，以实际远端为准。产品 `b6b157f` 有用户保留的三处 testID 和本机网络配置，保持原样。
 
-## 0fd8e65 后续复核（当前轮）
+1. 先核对 `artifacts/ios-run/activity-review-840120ddc076/manifest.json` 和 `artifacts/ios-run/single-foreground-kwao7dgp/manifest.json`。两轮已结束，均有独立 `cleanup.json`。Activity 复用保存成功的原对象，训练列表、弹窗、确认、同 ID API 和软删除回查已通过。B 在前台收到 A 的唯一消息，已有 intent 恢复发送次数为 0。禁止对已结束 run 重放保存、确认或发送。消息截图以 B 接收 JUnit 对应的 `b-chat-received.png` 为准。
+2. 下一小步先用替身覆盖跨进程中断、错 run 收据、错设备 JUnit 和过期弹窗。将本轮单端私有 manifest 归集与只读恢复检查接到现有入口，恢复时保留原始失败和 HTTP unknown。实际设备上的确认超时和断线恢复仍待验收。任何已有意图都先核查原始状态。只有独立新实验才新建隔离 run。
+3. 若要扩展设备范围，先核实两个同 runtime 的专用 Simulator、独立账户存储、产品原生 bundle ID、可信 .app 和构建摘要。单端实验只覆盖 B 前台 UI 与 A 的 API。缺条件时记录阻塞。脚本化 Agent CLI 与 Agent MCP 另按游客 runbook 记录。产品 `message_send_resilience_static.py:62` 的 AsyncStorage 旧断言仍失败，另行核对产品契约。
+4. 单测、脚本静态检查、Maestro 语法与设备 JUnit 按实际证据登记。停本轮 fixture，独立检查 schema、临时目录与设备锁，按 05T1925 noreply 身份在 AutoTest `main` 提交推送、回读 SHA。
 
-## 2026-12-25 当前轮补充
+## 历史交接与早期任务（以下仅供查证）
 
 - 继续沿用 AutoTest `main`，基线已推进到 `3ef3af7464129054e716a2c6d24832c3c55592f6`；产品 checkout 仍为 `b6b157f315fba9dbb9f25f39eff4bc38b9d913cd`，产品工作区的 `activity.title-input`、`activity.save` 和 Profile 删除控件改动均保留未提交。
 - `scripts/run_ios_expo_go_fixture_flow.py` 现在把 malformed JUnit suite counts 记为失败收据，支持 checkout 外的绝对 artifacts 路径，并在 `main()` 中复用首次读取的 fixture，避免收尾重读被替换。
@@ -33,7 +36,7 @@
 - 游客 Agent CLI 的 run 62605ae314f2、request 9d8d0d7f-1187-4ba2-b7ec-9ee71c62e933 拿到首页并记录了「关注」决策；真实 feed 从失败切到加载让整树指纹变化，门禁在 tap 前零点击拒绝。路由 landmark、排序无关候选指纹和类别完整性均有反例测试。锁测试曾因用了真实 UDID 与设备运行重合，后来换虚构标识和 POSIX fork；这两次修正后的设备复试 run cbcecb423b34、bb0fdb642a7c 均在 hierarchy_timeout 前 0 taps 停止。
 - 合成 UDID 和 POSIX fork 锁测试隔离后，全量 AutoTest 106 项单测通过。最终 Agent CLI 复试 run bb0fdb642a7c、request 643d3581-50b3-433a-afa7-54c458869ed6 在 hierarchy_timeout 结束，截图保留在 artifacts/ios-run/agent-guest-final.8cf29v/，0 taps；没有固定 CLI 回放。
 
-下一轮先复跑有界 Agent 导航与日记多候选，核验真实会话和起点，随后用同构建固定 CLI 回放；补齐从游客开始的 Activity 准备阶段、列表回看与记录专属删除入口。另备同 runtime 的第二台专用 Simulator 并检查账户存储隔离，才开始消息前台实验。以下保留上一阶段的任务细节供复跑参考。
+以下保留早期 Agent、双端消息和 API 探针的任务细节。当前验收状态与优先级见文件开头。
 
 你负责在 AutoTest main 完成开发、实测、审核和提交。先读 AGENTS.md、README、[本轮研究](docs/RESEARCH_AND_NEXT_PHASE.md)、[iOS 指南](docs/IOS_VALIDATION.md)、[AI 操作规范](docs/AI_MCP_RUNBOOK.md)与[夹具契约](docs/FIXTURE_CONTRACTS.md)。产品 checkout 通过 APP_REPO 指定。核对两个仓库 HEAD 和工作区、AutoTest 的 origin/main，保留已有改动。研究基线为 AutoTest 8279ae7、产品 b6b157f，使用现场最新兼容版本。
 

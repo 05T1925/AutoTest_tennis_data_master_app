@@ -1,4 +1,45 @@
-# iOS Simulator 游客验收
+# iOS Simulator 验收
+
+## 2026-12-25 复用已有 Activity 与单端前台消息
+
+AutoTest 起点 `a50c090` 与远端 `main` 一致。截图中出现的发送器、日记准备和 Expo Go fixture runner 可追溯至 `1ab390c`。产品分支 `codex/app-android-message-flows` 在 `b6b157f`，本机两份未提交文件提供 `activity.title-input`、`activity.save` 和 `profile.activity.delete`。本次固定 Maestro CLI 使用唯一 Booted 的 Tennis-AutoTest-A、iOS 27.0、Expo Go 54.0.7、SDK 54.0.0、Maestro 2.14.0 和 JDK 17。私有 `manifest.json`、阶段 `receipt.json` 和 JUnit 保存设备身份。实测时 AutoTest 含工作区修改，后续提交为 `04ebaf1`、`b9844e8`。
+
+### 现场核查
+
+- `de51ff4e2209` 的 `artifacts/ios-run/activity-current.onjfya/cleanup.json` 已确认清理。`f2b372d4f27d` 的准备阶段 JUnit 失败，页面树停在登录页。该 run 和 `6eee589683bd` 在 `artifacts/backend/fixture-lifecycle/<run_id>/cleanup.json` 均有两项清理通过收据，补齐此前记录中的待查项。
+- `840120ddc076` 的服务、私有 fixture 和独立 PostgreSQL 仍在。原始目录 `artifacts/ios-run/expo-go-fixture/840120ddc076-activity-save-detail.g2z1coks/` 含 `receipt.json`、`junit.xml`、`detail-hierarchy.json`、两张截图与 `create-receipt.json`。原先七份阶段 JUnit 为三次成功、四次失败，含两次训练回看失败。原有 Maestro debug 索引仅覆盖单个 flow。未找到该 run 的独立业务 manifest、删除意图或清理收据。`artifacts/validation/activity-840120ddc076-current-state/database-verifier.json` 长度为零。
+- 本轮以 `artifacts/ios-run/activity-review-840120ddc076/` 为回看根目录。`initial/` 记录旧 API 18089 登录页。`restore-metro/` 记录切回本机 Metro 8003 和 API 18086 的结果。产品根、iOS 平台、`dev=false`、SDK 和 API 均已核对。重新读取的 JS 为 6,641,470 bytes，SHA-256 `d04704d1e601d444732663f2ed89132af9ceb2b6ef855b667e9b0966bafd044f`，与原保存阶段一致。Metro manifest 动态摘要单独保存。
+
+### Activity 固定 CLI 与独立回查
+
+复用标题 `AutoTest private practice 840120ddc076`，合成 A 的 owner 和 Activity UUID 见私有 `database-before.json`，与原始创建收据完全一致。补建的 `manifest.json` 记录回看、原保存来源、脚本摘要、失败尝试和最终确认。此窗口保存派发 0 次，打开删除弹窗 1 次，确认 1 次。
+
+| 阶段 | 结果与回看根目录下的证据 |
+| --- | --- |
+| 恢复账号 | `840120ddc076-activity-open-profile.0ksr_a72/junit.xml` 因游客态失败。`840120ddc076-activity-profile-login.6jcos63e/junit.xml` 通过 1/1，登录页 API 及合成 A 昵称匹配。`profile/` 留存截图和两棵树。 |
+| 我的 → 训练 | `840120ddc076-activity-open-training.2lb8ucd8/junit.xml` 通过 1/1。`training/hierarchy.json` 和 `training/screen.png` 展示一行本轮标题。纯文本「训练」匹配两个统计节点，内部标签是带 U+F30E 图标的「训练」，底栏通向模拟数据。标题所在行有一个启用的独立子节点 `profile.activity.delete`。 |
+| 打开弹窗 | `840120ddc076-activity-delete.c2sjqu7j/prompt/junit.xml` 通过 1/1。首次全树计数把背景按钮、弹窗容器和标题都算作「删除日记」，阶段收据记录 `wrong_activity_dialog`。此时尚未派发确认，`database-at-prompt.json` 核对原记录仍存在。 |
+| 原弹窗确认 | `840120ddc076-activity-delete.y_kq5t3o/` 复查初始弹窗 JUnit、原行、实时背景行、同一弹窗内标题、不可恢复提示和唯一启用的取消及删除。`dialog.json`、`dialog.png`、`api-at-dialog.json` 与 `artifacts/backend/fixture-lifecycle/840120ddc076/activity-delete-intent.json` 留证。确认 `junit.xml` 通过 1/1，`after.json` 和 `after.png` 为训练空态。 |
+| API | 确认目录内 `api-before.json` 和 `api-after.json` 记录 owner 的同 ID 详情从 200 变为 404，错误码 `TENNIS_ACTIVITY_NOT_FOUND`。`/me/profile-content` 两次均为 200，目标匹配从 1 变为 0。根目录的同名文件记录较早的列表观察。UI 发出的 DELETE 响应码未单独捕获。 |
+| 数据库 | 确认目录内 `database-after.json` 按标题及原 ID 核验 `activity_soft_deleted`。根目录 `verified-by-id.json` 另按 ID 查得同一 owner、私有对打、0 视频、唯一原行，`deleted_at=2026-12-25T11:11:21Z`。 |
+| 清理 | `cleanup.json` 独立确认 schema 与临时目录均已消失。对应生命周期日志为 `teardown_verified`。 |
+
+### 单 Simulator 消息
+
+全新 run `b560f78e1d09`，私有根目录 `artifacts/ios-run/single-foreground-kwao7dgp/`。启动前测试 schema 数为 0。复用同一 Expo Go 和 bundle，B 在 UI，A 通过本机 API 发送。
+
+| 阶段 | 结果与消息根目录下的证据 |
+| --- | --- |
+| 固定 CLI | `b560f78e1d09-message-b-ready.tnwxtelf/junit.xml` 和 `b560f78e1d09-message-b-receive.3trqrncu/junit.xml` 各通过 1/1。`empty.json` 核对本轮 A 与空会话。`foreground.json` 的同文父子节点在同一子树。到达截图以接收阶段 `debug/*/takeScreenshot/b-chat-received.png` 为准，即时 `foreground.png` 采于页面刷新前。 |
+| API | `intent.json` 以 0600 在消息 POST 前原子创建。`send.json` 记录 by-client-id 预查 200、无消息，POST 1 次返回 201，写后查询 200、同 ID。以原 intent 做独立恢复，`recovery.json` 记录同 ID、消息 POST 0 次。恢复时重新认证，查询结果只证明现存状态，原 HTTP 成功由首次收据证明。 |
+| 数据库 | `database.json` 和 `database-after-recovery.json` 各确认两名有效成员、唯一相同 message_id、sender、conversation、client ID、正文、text、sent 及 deleted_at 为空。 |
+| 清理 | `fixture-server.log` 记录 SIGTERM 后 teardown verified，服务以 130 退出。独立 `cleanup.json` 两项为真。最终专用库测试 schema 数为 0，原 TMPDIR 为空，API 18086 已停止，设备锁可再次获取。 |
+
+专用 PostgreSQL 55442 在确认其他客户端与测试 schema 均为 0 后正常关闭。接手时已有的 Metro 8003 与 Simulator 保留，设备锁已释放。产品两份页面文件和 `config/network.json` 的 SHA-256 与接手时相同。
+
+本轮只使用固定 Maestro CLI，脚本化 Agent CLI、Agent MCP 和独立生命周期 API probe 均未执行。原生构建、双设备和后台恢复仍待独立验收。保存防重、确认超时与写入结果未知的反例使用替身，现场没有重发保存或人为制造网络故障。
+
+AutoTest 163 项单测、Python 编译、两个 Bash 入口、Node 语法和 20 个 Maestro YAML 均通过。产品 TypeScript 通过，Node 84 项通过、7 项平台跳过。两个相关页面的 ESLint 为 0 错误、3 个未使用声明警告。产品消息静态脚本 21/22，`app/tests/message_send_resilience_static.py:62` 在 outbox、API 和聊天页查找 AsyncStorage，现有导入位于 `app/auth/accountScope.ts:1`。
 
 ## 2026-12-24 后续恢复结果
 

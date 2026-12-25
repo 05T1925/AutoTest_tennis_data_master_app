@@ -25,7 +25,7 @@
 
 本轮迁入的测试资产来自产品分支 codex/app-android-message-flows 的 b6b157f，迁入后以 AutoTest 为维护来源。产品旧副本暂留作迁移基线。当前支持的产品版本包含两处定位约定，分别是验证码输入 login-verification-code 和消息 tab 的 player-messages-tab。
 
-iOS Simulator 已在 Expo Go SDK 54 上跑通游客导航、创建菜单和发布登录拦截。Android 与 iOS 的消息 API 探针均通过。独立 iOS 构建、交互式 Agent MCP、Android UI 和双账号收发待实测。见 [iOS 验收与双账号准备](docs/IOS_VALIDATION.md)。
+iOS Simulator 已在 Expo Go SDK 54 上验证游客导航、私有练习的个人页回看与软删除，以及 A 通过 API 发送、B 前台接收的单端实验。独立 iOS 构建、交互式 Agent MCP 业务、Android UI 和双设备收发待实测。见 [iOS 验收与双账号准备](docs/IOS_VALIDATION.md)。
 
 ## 准备环境
 
@@ -219,15 +219,50 @@ python adapters/tennis_backend/probe_activity_api.py --app-repo "$APP_REPO" --pl
 
 它创建唯一 run_id 标题的 casual_hit、private Activity，不上传视频或课程；A 查询成功，B 得到 404 TENNIS_ACTIVITY_NOT_FOUND，A 删除后再查 404，并以独立只读连接核对唯一软删除记录和零关联视频。HTTP 写结果、只读 business 状态及 cleanup 是三个独立维度。写入结果不明时只做有界只读回查，不自动重放；业务状态确认不能把 HTTP unknown 改成成功。结果写入 artifacts/backend/activity-probe-*/result.json。
 
-### Expo Go 单设备 Activity 实验
+### Expo Go 单设备 fixture
 
-使用 [iOS 指南](docs/IOS_VALIDATION.md) 的专用设备、回环 Metro 和合成 A/B fixture。产品至少需要 `activity.title-input` 和 `activity.save`。两条 flow 分别停在填好的私有练习表单和已保存详情；开始前确认是当前项目的游客会话。fixture A 的凭据只从 mode 0600 的 fixture 文件读入私有环境，禁止作为命令行参数传入。运行时另存私有 JUnit、截图和调试日志。
-
-围绕两段 UI 和证据收集共用 `scripts/device_lock.py --platform ios --device "$IOS_DEVICE_ID" -- <本次测试命令>`。按顺序执行 `maestro/ios-activity-prepare.yaml` 和 `maestro/ios-activity-save-detail.yaml`，只在确认表单标题属于本轮后执行一次保存。保存阶段即使退出非零也用以下命令独立核验；不得重跑保存来覆盖未知结果：
+按 [iOS 指南](docs/IOS_VALIDATION.md) 准备唯一 Booted 的专用设备、JDK 17、`MAESTRO_BIN`、同一项目的回环 Metro、专用数据库和 mode 0600 的合成 fixture。先对照 `fixture.log`、已有收据和 schema。每个阶段由下列入口持设备锁，`RUN_ARTIFACTS` 使用该 run 的私有目录。UI 失败先核对新树和业务状态，每次调用保留独立 JUnit。
 
 ~~~bash
-.venv/bin/python scripts/verify_activity_state.py --fixture "$FIXTURE_FILE" \
-  --title "AutoTest private practice $RUN_ID" --expect activity_exists_private
+fixture_flow() {
+  .venv/bin/python scripts/run_ios_expo_go_fixture_flow.py \
+    --app-repo "$APP_REPO" --fixture "$FIXTURE_FILE" --device "$IOS_DEVICE_ID" \
+    --artifacts "$RUN_ARTIFACTS" --stage "$@"
+}
 ~~~
 
-准备阶段需从游客状态开始，退出 Expo Go 或重装后应独立验证认证状态。UI 保存和详情已有阶段证据，完整准备流程仍需从游客起点复跑。列表回看及删除等待实际树提供归属于此 run 的行级语义；删除入口未纳入回归。后续删除若结果未知，用 `--expect activity_soft_deleted` 只读核验。无论 UI 成败，停止本轮 fixture，再独立执行 `check-cleanup`；UI、业务 verifier 和 cleanup 各自保留结果。
+**Activity。** 已有保存收据时直接使用原 `SAVE_DIR` 和 `ACTIVITY_ID`。全新 run 才从游客页执行 `fixture_flow activity-prepare`，确认私有对打表单后单次执行 `fixture_flow activity-save-detail`。将后者输出的阶段目录设为 `SAVE_DIR`。无论保存退出码如何先只读核验，首次创建收据时用私有、禁止覆盖的输出方式。
+
+~~~bash
+(
+  umask 077
+  set -C
+  .venv/bin/python scripts/verify_activity_state.py --fixture "$FIXTURE_FILE" \
+    --title "AutoTest private practice $RUN_ID" --expect activity_exists_private \
+    > "$SAVE_DIR/create-receipt.json"
+)
+~~~
+
+从已保存详情或项目首页执行 `fixture_flow activity-open-profile`。若树证明停在游客个人页，用 `fixture_flow activity-profile-login` 恢复 A。核对本轮昵称后执行 `fixture_flow activity-open-training`，查看 `training.json`。只有本轮行拥有唯一启用的 `profile.activity.delete` 子节点，才可执行以下阶段。`ACTIVITY_ID` 来自原创建收据。保存和删除 intent 位于 fixture 生命周期目录，更换输出目录不能重新派发。
+
+~~~bash
+fixture_flow activity-delete --save-dir "$SAVE_DIR" --activity-id "$ACTIVITY_ID"
+~~~
+
+确认与打开弹窗各有 JUnit。仅在曾因 `wrong_activity_dialog` 停在确认前、弹窗仍开且没有删除 intent 时，入口支持附加 `--open-prompt <原弹窗阶段目录>` 核对原始证据并继续。确认结果未知时只用 `scripts/verify_activity_state.py` 加 `--activity-id "$ACTIVITY_ID" --expect activity_soft_deleted` 和原 fixture、标题回查。禁止重放。
+
+**单端消息。** 使用全新 fixture，`fixture_flow message-b-ready` 确认游客登录为 B 且与本轮 A 的空会话在前台。持设备锁核对新树、空会话和同一项目后，在同一个私有目录完成消息阶段。发送成功且 POST 与 by-client-id 的 ID 一致后，将该 ID 设为 `MESSAGE_ID`。
+
+~~~bash
+.venv/bin/python scripts/send_foreground_fixture_message.py --fixture "$FIXTURE_FILE" \
+  --intent "$RUN_ARTIFACTS/intent.json" --output "$RUN_ARTIFACTS/send.json"
+~~~
+
+成功后执行 `fixture_flow message-b-receive`，并独立验证持久化。已有 intent 的恢复必须沿用原 intent 路径、另存恢复收据。认证后仅查询 by-client-id，消息派发次数应为 0。写结果未知时保留首次失败。
+
+~~~bash
+.venv/bin/python scripts/verify_foreground_fixture_message.py --fixture "$FIXTURE_FILE" \
+  --message-id "$MESSAGE_ID" --output "$RUN_ARTIFACTS/database.json"
+~~~
+
+两种场景均需在证据收集完成后停止该轮 fixture，使用上文 `check-cleanup` 对原始 TMPDIR 与 schema 独立回读。
