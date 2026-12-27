@@ -57,3 +57,20 @@ GET 统计 A 的 by-client-id 和 B 的会话历史，包括中断后的只读�
 单次 sender 仅增加 owner 与阶段钩子，数据库 verifier 增加事务内中断点。共享 artifact_index 与 process_recovery 增加消息专属检查、恢复观察核验和锁诊断。原始恢复分支、Activity、账号隔离、post-video 和产品仓的专项路径均独立。内部调研的本机路径、证据等级及访问结果仅保存在 research-private.json、research-access.json、research-gitlab.json。
 
 下一轮按 [单 Simulator 前台验收提示语](RECOVERY_MESSAGE_RUNNER.md#下一轮执行提示语) 接手。后续 Activity 恢复按 owner 和唯一活动 ID 核对软删除，为保存与删除分别登记 intent。Post 恢复绑定媒体摘要、草稿和唯一帖子 ID，分别记录上传与发布确认。
+
+## 2026-12-27 真实消息与预算复检
+
+本轮沿用 `codex/recovery-message-runner`，产品仓只读。新增 `tests/test_recovery_message_timeout.py` 3 项替身测试，并在 `scripts/run_recovery_message.py` 中将设备 supervisor 从固定 550 秒改为 stage 进度事件和有界预算。设备 stage 预算覆盖 Maestro 420 秒、hierarchy 预算与余量，worker 无响应时记录阶段、预算、最后事件、退出码和是否回收，cleanup 使用独立 stage 事件。
+
+正常设备基线使用唯一 Booted 的 `Tennis-AutoTest-A`（UDID `C5EBAF30-0E57-4B25-9002-8E504B8EF86B`，iOS 27.0）、Expo Go 54.0.7、Expo SDK 54.0.0、Maestro 2.14.0、Java 17 和产品 commit `206b5e9`。Metro bundle SHA-256 为 `ed8076660cbfa747e71c3f33957ea82ea34cf05fce0512915fb77bc77295b909`。
+
+| run | 结果 | POST | worker | recovery | UI/API/数据库/清理 | 证据 |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| `82f8622bdab6` | 正常基线通过 | 1 | 0 | `passed` | UI 两阶段 1/1、API 201、唯一 DB 行、cleanup 通过 | `artifacts/recovery-message/ios-real-baseline-20261227221259/` |
+| `796c5672cbf7` | after_receive 预期中断 | 1 | -9 | `evidence_incomplete` | B receive 1/1 与接收截图已完成，verifier 未封存，cleanup 通过 | `artifacts/recovery-message/ios-real-after-receive-20261227221737/` |
+
+基线的 `artifact_index.py` 和 `recovery_message_adapter.py` 在独立进程中均退出 0，摘要不变，`replay_allowed=false`。after_receive 的独立索引和 recovery 均退出 1，原因是原始 verifier/terminal stage 未完成，恢复只读 receipt 找到同一 message_id、B history=1、数据库 `count=1`、`status=sent`、`deleted_at=null`，没有重发。两场的 fixture schema、临时目录、fixture 进程和设备锁均独立回读清理。
+
+首次真实尝试在 Metro 随 exec 会话结束而被回收，run `ios-real-baseline-20261227221130` POST=0，保留 worker stderr、child 和 cleanup 证据，没有重放业务写入。
+
+公司调研路径和证据等级已记录在 `artifacts/recovery-message/research-kstack-*.txt`、`research-verun-*.txt` 及 `docs/RECOVERY_MESSAGE_RUNNER.md`。KStack 18243/18032/18224 正文可读，Verun repo metadata 可读，KDev 短查询被服务拒绝，未推断正文。

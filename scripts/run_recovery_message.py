@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -31,6 +32,27 @@ from scripts.verify_foreground_fixture_message import VerifyError, verify
 
 FAULTS = ('none', 'before_post', 'after_post', 'response_lost', 'before_receive', 'after_receive',
           'verifier_running', 'cleanup_running')
+MAESTRO_STAGE_TIMEOUT_SECONDS = 420
+PIPE_IDLE_TIMEOUT_SECONDS = 60
+STAGE_MARGIN_SECONDS = 60
+
+
+def hierarchy_timeout_seconds(env=None):
+    env = os.environ if env is None else env
+    raw = env.get('MAESTRO_DRIVER_STARTUP_TIMEOUT')
+    if raw is None:
+        return 180
+    if not isinstance(raw, str) or not raw.isdecimal():
+        raise ValueError('invalid_driver_startup_timeout')
+    startup_ms = int(raw)
+    if not 1000 <= startup_ms <= 600000:
+        raise ValueError('invalid_driver_startup_timeout')
+    return (startup_ms + 999) // 1000 + 60
+
+
+def device_stage_timeout_seconds(env=None):
+    """Bound one UI stage by its Maestro and hierarchy budgets plus a margin."""
+    return MAESTRO_STAGE_TIMEOUT_SECONDS + hierarchy_timeout_seconds(env) + STAGE_MARGIN_SECONDS
 
 
 def head(repo):
@@ -48,7 +70,7 @@ def history(fixture, token, message_id):
     return dict(history_count=len(items), message_id=message_id, status='passed')
 
 
-def device_observer(stack, app, fixture, device, output):
+def device_observer(stack, app, fixture, device, output, pipe):
     """Keep the same device claim through both registered Maestro stages and the send."""
     from scripts import run_ios_expo_go_fixture_flow as ios
     from scripts.inspect_single_run import FOREGROUND
@@ -72,6 +94,8 @@ def device_observer(stack, app, fixture, device, output):
 
     def observe(stage):
         nonlocal recorder
+        stage_timeout = device_stage_timeout_seconds(env)
+        pipe.send(('stage_start', {'stage': stage, 'timeout_seconds': stage_timeout}))
         current = ios.metro_identity(app, port, fixture['api_origin'], env)
         check(current['bundle_sha256'] == manifest['build_id'] and ios.simulator_identity(device, env) == installed,
               'device or bundle changed')
@@ -83,12 +107,15 @@ def device_observer(stack, app, fixture, device, output):
                         device_alias=installed['name'], app_id=manifest['app_id'], metro=current,
                         api_origin=fixture['api_origin'], product_commit=head(app), autotest_commit=head(ROOT))
         name = 'message-' + stage
-        code, folder = ios.execute_stage(recorder, name, fixture, env, metadata, None, None, None)
-        receipt = parse_json(read_local(folder, 'receipt.json'))
-        check(code == 0 and receipt['status'] == 'passed' and receipt['request_id'] == identity['request_id']
-              and receipt['stage'] == name and all(receipt[k] == v for k, v in metadata.items()), 'UI receipt')
-        paths = [folder / 'receipt.json', folder / 'junit.xml', folder / 'hierarchy.json', *folder.rglob('*.png')]
-        return device_stage_evidence(output, stage, identity, [str(p.relative_to(output)) for p in paths])
+        try:
+            code, folder = ios.execute_stage(recorder, name, fixture, env, metadata, None, None, None)
+            receipt = parse_json(read_local(folder, 'receipt.json'))
+            check(code == 0 and receipt['status'] == 'passed' and receipt['request_id'] == identity['request_id']
+                  and receipt['stage'] == name and all(receipt[k] == v for k, v in metadata.items()), 'UI receipt')
+            paths = [folder / 'receipt.json', folder / 'junit.xml', folder / 'hierarchy.json', *folder.rglob('*.png')]
+            return device_stage_evidence(output, stage, identity, [str(p.relative_to(output)) for p in paths])
+        finally:
+            pipe.send(('stage_done', stage))
 
     return manifest, observe
 
@@ -150,7 +177,7 @@ def worker(pipe, output, app, path, fault, device):
 
     with ExitStack() as stack:
         if device:
-            manifest, observe = device_observer(stack, app, fixture, device, output)
+            manifest, observe = device_observer(stack, app, fixture, device, output, pipe)
         else:
             build = digest((app / 'backend/app/messages/service.py').read_bytes())
             manifest = manifest_for_message(fixture=fixture, product_commit=head(app), autotest_commit=head(ROOT),
@@ -172,11 +199,17 @@ def worker(pipe, output, app, path, fault, device):
             return dict(value, identity=adapter.identity)
 
         def cleanup():
-            stack.close()
-            pipe.send(('stop', fixture['run_id']))
-            process_exit = pipe.recv()
-            checkpoint('cleanup_running')
-            return probe_cleanup(fixture, output, device, process_exit)
+            if device:
+                pipe.send(('stage_start', {'stage': 'cleanup', 'timeout_seconds': device_stage_timeout_seconds()}))
+            try:
+                stack.close()
+                pipe.send(('stop', fixture['run_id']))
+                process_exit = pipe.recv()
+                checkpoint('cleanup_running')
+                return probe_cleanup(fixture, output, device, process_exit)
+            finally:
+                if device:
+                    pipe.send(('stage_done', 'cleanup'))
 
         def verifier(message_id):
             return verify(path, expected_message_id=message_id, on_read=lambda: checkpoint('verifier_running'))
@@ -204,12 +237,24 @@ def supervise(output, app, fixture_path, fixture_process, fault, device, diagnos
     process.start()
     child.close()
     tokens = {}
+    deadline = time.monotonic() + (PIPE_IDLE_TIMEOUT_SECONDS if device else PIPE_IDLE_TIMEOUT_SECONDS)
+    active_stage = None
+    last_event = None
     try:
-        while parent.poll(550 if device else 60):
+        while True:
+            remaining = max(0.0, deadline - time.monotonic())
+            if not parent.poll(remaining):
+                diagnostics.update(timeout_stage=active_stage, timeout_seconds=(
+                    device_stage_timeout_seconds() if active_stage else PIPE_IDLE_TIMEOUT_SECONDS),
+                    last_event=last_event, timeout_reason=(
+                        'worker_pipe_idle' if process.is_alive() else 'worker_exit_without_event'))
+                break
             try:
                 event, value = parent.recv()
             except EOFError:
+                diagnostics.update(last_event=last_event, timeout_reason='worker_pipe_closed')
                 break
+            last_event = event
             if event in ('A', 'B'):
                 tokens[event] = value
             elif event == 'get':
@@ -222,6 +267,19 @@ def supervise(output, app, fixture_path, fixture_process, fault, device, diagnos
                 diagnostics['signal'] = 'SIGKILL'
                 process.kill()
                 break
+            elif event == 'stage_start':
+                if not device or not isinstance(value, dict) or not isinstance(value.get('stage'), str):
+                    raise RuntimeError('invalid_stage_start')
+                active_stage = value['stage']
+                timeout = value.get('timeout_seconds', device_stage_timeout_seconds())
+                if not isinstance(timeout, (int, float)) or timeout <= 0:
+                    raise RuntimeError('invalid_stage_timeout')
+                deadline = time.monotonic() + timeout
+                diagnostics['stage'] = active_stage
+                diagnostics['stage_timeout_seconds'] = timeout
+            elif event == 'stage_done':
+                active_stage = None
+                deadline = time.monotonic() + PIPE_IDLE_TIMEOUT_SECONDS
             elif event == 'done':
                 diagnostics['worker_result'] = value
                 break
