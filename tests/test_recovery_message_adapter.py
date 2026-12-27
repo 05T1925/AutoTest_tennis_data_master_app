@@ -345,7 +345,7 @@ class RecoveryMessageAdapterTests(unittest.TestCase):
         self.assertEqual(inspection["status"], "manual_review_required")
         self.assertEqual(len(list((self.run_dir / ".recovery").glob("*.json"))), 2)
 
-    def test_worker_requests_owned_teardown_before_independent_probe(self):
+    def run_worker(self, device=None):
         output = self.root / 'worker'
         output.mkdir(mode=0o700)
         source = output / 'fixture.json'
@@ -374,19 +374,101 @@ class RecoveryMessageAdapterTests(unittest.TestCase):
         def cleanup(fixture, directory, device, code):
             observed.append((pipe.send.call_args.args[0], code))
             return dict(independent=True, schema_absent=True, fixture_files_absent=True, processes_stopped=True,
-                        run_id=self.run_id, schema=self.fixture['schema'], device_lock_released='not_applicable',
+                        run_id=self.run_id, schema=self.fixture['schema'],
+                        device_lock_released=True if device else 'not_applicable',
                         write_count=self.post_count())
 
+        self.addCleanup(os.umask, os.umask(0o077))
         with patch.object(runner, 'api_request', request), patch.object(runner, 'verify', verify), \
                 patch.object(runner, 'probe_cleanup', cleanup), patch.object(runner, 'head', return_value='a' * 40), \
                 patch('os.dup2'):
-            runner.worker(pipe, output, output, source, 'none', None)
+            runner.worker(pipe, output, output, source, 'none', device)
         self.assertEqual(observed, [(('stop', self.run_id), 130)])
-        self.assertEqual(self.post_count(), 1)
-        pipe.send.assert_called_with(('done', 'evidence_incomplete'))
         report = inspect_recovery(output / 'run')
+        pipe.send.assert_called_with(('done', report['status']))
+        return report
+
+    def test_worker_requests_owned_teardown_before_independent_probe(self):
+        report = self.run_worker()
+        self.assertEqual(self.post_count(), 1)
+        self.assertEqual(report['status'], 'evidence_incomplete')
         self.assertEqual((report['api'], report['business_verifier'], report['cleanup']), ('passed',) * 3)
         self.assertEqual(report['ui'], 'not_run')
+
+    def simulate_maestro(self, *, absolute=False, ready_shot='b-chat-ready', receive_shot='b-chat-received',
+                         wrong_flow=False):
+        """Exercise both recorder stages with synthetic Maestro output and no device commands."""
+        from scripts import run_ios_expo_go_fixture_flow as ios
+
+        device = str(uuid4()).upper()
+        self.fixture['accounts']['A']['nickname'] = 'Mobile A ' + self.run_id
+        metro = dict(project_root='/synthetic/app', bundle_bytes=100, sdk_version='54.0.0',
+                     bundle_sha256='c' * 64, manifest_sha256='d' * 64)
+        png = (runner.ROOT / 'fixtures/media/synthetic-tennis-court.png').read_bytes()
+
+        def maestro(flow, folder, env, target):
+            path = flow if absolute else flow.relative_to(runner.ROOT)
+            if wrong_flow:
+                path = Path('elsewhere') / path.name
+            xml = (f'<testsuites><testsuite device="Simulator - {target}" tests="1" failures="0">'
+                   f'<testcase file="{path}" status="SUCCESS"/></testsuite></testsuites>')
+            write_exclusive(folder, 'junit.xml', xml.encode())
+            shot = ready_shot if flow.name == 'ios-message-b-ready.yaml' else receive_shot
+            screenshots = folder / 'debug/Case/takeScreenshot'
+            screenshots.mkdir(mode=0o700, parents=True)
+            write_exclusive(screenshots, shot + '.png', png)
+            return ios.junit_summary(folder / 'junit.xml', 0)
+
+        def hierarchy(target, path, env):
+            content = 'ios-foreground-' + self.run_id if self.api.posts else '开始和 TA 聊聊网球吧。'
+            labels = ['Mobile A ' + self.run_id, '搜索聊天记录', '输入消息', content]
+            tree = {'children': [{'attributes': {'accessibilityText': label}} for label in labels]}
+            write_exclusive(path.parent, path.name, tree)
+            return path.read_bytes(), tree
+
+        with patch.dict(os.environ, MAESTRO_BIN='synthetic'), \
+                patch('scripts.device_lock.lock_root', return_value=self.root), \
+                patch.object(runner.subprocess, 'check_output', side_effect=['2.14.0', 'host.exp.Exponent']), \
+                patch.object(ios, 'simulator_identity', return_value={'name': 'synthetic'}), \
+                patch.object(ios, 'metro_identity', return_value=metro), \
+                patch.object(ios, 'require_single_booted_simulator'), \
+                patch.object(ios, 'run_maestro', maestro), patch.object(ios, 'capture_hierarchy', hierarchy):
+            return self.run_worker(device)
+
+    def test_worker_accepts_relative_maestro_junit_for_both_stages(self):
+        report = self.simulate_maestro()
+        self.assertEqual((report['status'], report['ui'], self.post_count()), ('passed', 'passed', 1))
+
+    def test_worker_accepts_absolute_registered_flow_and_rechecks_screenshot(self):
+        report = self.simulate_maestro(absolute=True)
+        self.assertEqual(report['status'], 'passed')
+        shot, = (self.root / 'worker/ui').rglob('b-chat-received.png')
+        original = shot.read_bytes()
+        shot.write_bytes(b'changed')
+        with self.assertRaises(EvidenceError):
+            validate_index(self.root / 'worker/run')
+        self.assertEqual(inspect_recovery(self.root / 'worker/run')['status'], 'failed')
+        shot.unlink()
+        with self.assertRaises(FileNotFoundError):
+            validate_index(self.root / 'worker/run')
+        missing = inspect_recovery(self.root / 'worker/run')
+        self.assertEqual((missing['status'], missing['evidence']), ('evidence_incomplete', 'incomplete'))
+        write_exclusive(shot.parent, shot.name, original)
+        self.assertEqual(inspect_recovery(self.root / 'worker/run')['status'], 'passed')
+        self.assertEqual(self.post_count(), 1)
+
+    def test_worker_rejects_same_named_flow_from_another_directory_before_post(self):
+        report = self.simulate_maestro(wrong_flow=True)
+        self.assertEqual((report['status'], self.post_count()), ('failed', 0))
+
+    def test_worker_rejects_profile_screenshot_in_place_of_empty_chat_before_post(self):
+        report = self.simulate_maestro(absolute=True, ready_shot='receiver-profile')
+        self.assertEqual((report['status'], self.post_count()), ('failed', 0))
+
+    def test_worker_rejects_ready_screenshot_at_receive_without_resending(self):
+        report = self.simulate_maestro(receive_shot='b-chat-ready')
+        self.assertEqual((report['status'], report['api'], self.post_count()), ('failed', 'passed', 1))
+        self.assertFalse(report['replay_allowed'])
 
     def test_edited_result_rejected(self):
         self.execute_adapter(self.api)

@@ -1,7 +1,7 @@
 """Message-specific v1 checks, shared by the recorder and offline recovery."""
 from uuid import UUID
 
-from scripts.artifact_index import STAGES, check, digest, parse_json, read_local, relative_path
+from scripts.artifact_index import STAGES, check, digest, parse_json, read_local
 
 
 def verifier_matches(value, identity, message_id):
@@ -69,15 +69,6 @@ def check_message(root, index, report, completed, manifest):
                 junit = entries[stage + '.junit.xml']
                 check(receipt['ui'] == 'passed' and junit['kind'] == 'junit'
                       and receipt['junit_sha256'] == junit['sha256'], 'B JUnit mismatch')
-                if report['evidence_level'] == 'device':
-                    sources = receipt['sources']
-                    names = {relative_path(path).name for path in sources}
-                    check({'receipt.json', 'junit.xml', 'hierarchy.json'} <= names
-                          and any(name.endswith('.png') for name in names), 'missing original UI evidence')
-                    for name, expected in sources.items():
-                        path = relative_path(name)
-                        check(len(path.parts) >= 3 and path.parts[0] == 'ui' and path.parts[1].startswith(run_id + '-message-' + stage + '.')
-                              and digest(read_local(root.parent, name)) == expected, 'foreign UI source')
     if 'cleanup' in receipts:
         cleanup = receipts['cleanup']
         count = receipts.get('a-send', {}).get('write_attempts', 0)

@@ -244,6 +244,7 @@ def _evaluate(root, lookup_receipt, cleanup_observation, prior_observation_paths
             if report['missing']:
                 report['evidence'] = 'incomplete'
         except FileNotFoundError as error:
+            report['evidence'] = 'incomplete'
             report['missing'].append('missing evidence file: ' + str(error.filename))
         except ValueError as error:
             report.update(status='failed', evidence='failed')

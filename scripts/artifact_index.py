@@ -16,11 +16,13 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from scripts.inspect_single_run import validate_chat_ui
 from scripts.run_manifest import ManifestError, create_run_manifest, validate_junit_case
 
 STATUSES = {'passed', 'failed', 'unknown', 'verified_pending_cleanup', 'cleanup_failed',
             'evidence_incomplete', 'manual_review_required'}
 STAGES = ('fixture', 'a-preflight', 'b-ready', 'a-send', 'b-receive', 'verifier', 'cleanup')
+MESSAGE_FLOWS = {'b-ready': 'maestro/ios-message-b-ready.yaml', 'b-receive': 'maestro/message/b-receive.yaml'}
 CONTROL = {'manifest.json', 'run.json', 'stages.jsonl', '.journal.lock',
            'artifact-index.json', '.recovery.lock'}
 LIMIT = 4 * 1024 * 1024
@@ -229,6 +231,49 @@ def match_identity(value, identity, label):
     check(canonical(value) == canonical(identity), label + ' identity mismatch')
 
 
+def device_stage_evidence(output, stage, identity, paths):
+    """Use the same original Maestro files before dispatch and during offline review."""
+    run_id = identity['run_id']
+    device = identity['device_ids']['B']
+    paths = [relative_path(name) for name in paths]
+    folders = {path.parts[:2] for path in paths}
+    check(len(folders) == 1, 'expected a single UI attempt')
+    folder, = folders
+    check(len(folder) == 2 and folder[0] == 'ui' and folder[1].startswith(f'{run_id}-message-{stage}.'),
+          'foreign UI source')
+    expected_shot = 'b-chat-ready.png' if stage == 'b-ready' else 'b-chat-received.png'
+    sources = {}
+    originals = {}
+    shots = 0
+    for path in paths:
+        name = path.as_posix()
+        parts = path.parts[2:]
+        data = read_local(output, name)
+        sources[name] = digest(data)
+        if len(parts) == 1 and parts[0] in {'receipt.json', 'junit.xml', 'hierarchy.json'}:
+            originals[parts[0]] = data
+        elif len(parts) == 4 and parts[0] == 'debug' and parts[2:] == ('takeScreenshot', expected_shot):
+            check(data.startswith(b'\x89PNG\r\n\x1a\n') and data.endswith(b'IEND\xaeB\x60\x82'),
+                  'missing or truncated chat screenshot')
+            shots += 1
+    check(len(originals) == 3 and shots == 1, 'missing or ambiguous UI evidence for ' + stage)
+    receipt = parse_json(originals['receipt.json'])
+    check(all(receipt[key] == identity[key] for key in ('run_id', 'request_id', 'schema', 'app_id', 'product_commit'))
+          and receipt['device_id'] == device and receipt['metro']['bundle_sha256'] == identity['build_id']
+          and receipt['stage'] == 'message-' + stage and receipt['status'] == 'passed'
+          and receipt['junit_summary']['exit_code'] == 0, 'UI receipt mismatch')
+    validate_chat_ui(json.loads(originals['hierarchy.json']), run_id, empty=stage == 'b-ready')
+    raw = originals['junit.xml']
+    # A repository-relative expectation also accepts Maestro's exact absolute checkout path.
+    validate_junit_case(raw, stage, MESSAGE_FLOWS[stage], device=device)
+    xml = ET.fromstring(raw)
+    props = ET.SubElement(xml, 'properties')
+    for key, value in dict(identity, stage=stage, identity_sha256=digest(canonical(identity))).items():
+        if isinstance(value, str):
+            ET.SubElement(props, 'property', name=key, value=value)
+    return dict(junit=ET.tostring(xml), sources=sources)
+
+
 def validate_artifact(data, spec, identity, *, passed=True):
     if spec['kind'] == 'junit':
         try:
@@ -241,10 +286,9 @@ def validate_artifact(data, spec, identity, *, passed=True):
               and all(mapping.get(key) == value for key, value in identity.items() if isinstance(value, str))
               and mapping.get('stage') == spec['stage'],
               'JUnit identity mismatch: ' + spec['path'])
-        check(spec['stage'] in {'b-ready', 'b-receive'}, 'wrong JUnit stage')
+        check(spec['stage'] in MESSAGE_FLOWS, 'wrong JUnit stage')
         check(len(identity['device_ids']) == 1, 'recovery v1 requires one UI device')
-        flow = 'maestro/ios-message-b-ready.yaml' if spec['stage'] == 'b-ready' else 'maestro/message/b-receive.yaml'
-        validate_junit_case(data, spec['stage'], flow,
+        validate_junit_case(data, spec['stage'], MESSAGE_FLOWS[spec['stage']],
                             device=next(iter(identity['device_ids'].values())), passed=passed)
     else:
         value = parse_json(data)
@@ -293,6 +337,10 @@ def build_index(root, *, extra_files=()):
         if manifest.get('flow_revision') == 'recovery-message-v1' and spec['kind'] == 'junit':
             stage = parse_json(read_local(root, spec['stage'] + '.json'))
             passed = stage.get('status') != 'failed'
+            if passed and manifest['recovery_contract']['evidence_level'] == 'device':
+                original = device_stage_evidence(root.parent, spec['stage'], identity, stage['sources'])
+                check(original['sources'] == stage['sources'] and original['junit'] == raw,
+                      'UI evidence changed: ' + spec['stage'])
         validate_artifact(raw, spec, identity, passed=passed)
         check(spec['size'] == len(raw) and spec['sha256'] == digest(raw), 'artifact digest mismatch: ' + path)
         entries.append({**spec, 'referenced_by_other_run': False})

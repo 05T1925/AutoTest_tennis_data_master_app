@@ -11,19 +11,19 @@ import re
 from pathlib import Path
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'adapters/tennis_backend'))
 from mobile_message_fixture import check_cleanup, cleanup_scope_sha256, local_database
 from probe_message_api import FIXTURE, await_fixture, resolve_network
-from scripts.artifact_index import canonical, check, digest, identity_for, local_root, parse_json, read_local, write_exclusive
+from scripts.artifact_index import (
+    check, device_stage_evidence, digest, identity_for, local_root, parse_json, read_local, write_exclusive,
+)
 from scripts.device_lock import claim_devices, lock_path, validate
 from scripts.process_recovery import recover
 from scripts.recovery_message_adapter import RecoveryMessageAdapter, manifest_for_message, record_read_only_lookup
 from scripts.recovery_message_evidence import cleanup_matches, verifier_matches
-from scripts.run_manifest import validate_junit_case
 from scripts.send_foreground_fixture_message import (
     api_request, fixture_lifecycle_directory, message_matches, read_fixture, validate_fixture,
 )
@@ -87,19 +87,8 @@ def device_observer(stack, app, fixture, device, output):
         receipt = parse_json(read_local(folder, 'receipt.json'))
         check(code == 0 and receipt['status'] == 'passed' and receipt['request_id'] == identity['request_id']
               and receipt['stage'] == name and all(receipt[k] == v for k, v in metadata.items()), 'UI receipt')
-        raw = read_local(folder, 'junit.xml')
-        validate_junit_case(raw, stage, str(ios.FLOWS[name][0]), device=device)
-        # Bind an annotated copy. Preserve the original, screenshot, tree and their hashes in the UI archive.
-        xml = ET.fromstring(raw)
-        props = ET.SubElement(xml, 'properties')
-        for key, value in dict(identity, stage=stage, identity_sha256=digest(canonical(identity))).items():
-            if isinstance(value, str):
-                ET.SubElement(props, 'property', name=key, value=value)
-        sources = {str(p.relative_to(output)): digest(read_local(folder, str(p.relative_to(folder))))
-                   for p in [folder / 'receipt.json', folder / 'junit.xml', folder / 'hierarchy.json',
-                             *folder.rglob('*.png')]}
-        check(any(path.endswith('.png') for path in sources), 'missing UI screenshot')
-        return dict(junit=ET.tostring(xml), sources=sources)
+        paths = [folder / 'receipt.json', folder / 'junit.xml', folder / 'hierarchy.json', *folder.rglob('*.png')]
+        return device_stage_evidence(output, stage, identity, [str(p.relative_to(output)) for p in paths])
 
     return manifest, observe
 
