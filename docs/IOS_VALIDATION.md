@@ -1,5 +1,7 @@
 # iOS Simulator 验收
 
+任务 B Activity recovery adapter 的专项验收记录见 [ACTIVITY_RECOVERY_ACCEPTANCE.md](ACTIVITY_RECOVERY_ACCEPTANCE.md)，下一阶段中断实验提示语见 [ACTIVITY_RECOVERY_NEXT_PHASE.md](ACTIVITY_RECOVERY_NEXT_PHASE.md)。
+
 ## 2026-12-25 复用已有 Activity 与单端前台消息
 
 AutoTest 起点 `a50c090` 与远端 `main` 一致。截图中出现的发送器、日记准备和 Expo Go fixture runner 可追溯至 `1ab390c`。产品分支 `codex/app-android-message-flows` 在 `b6b157f`，本机两份未提交文件提供 `activity.title-input`、`activity.save` 和 `profile.activity.delete`。本次固定 Maestro CLI 使用唯一 Booted 的 Tennis-AutoTest-A、iOS 27.0、Expo Go 54.0.7、SDK 54.0.0、Maestro 2.14.0 和 JDK 17。私有 `manifest.json`、阶段 `receipt.json` 和 JUnit 保存设备身份。实测时 AutoTest 含工作区修改，后续提交为 `04ebaf1`、`b9844e8`。
