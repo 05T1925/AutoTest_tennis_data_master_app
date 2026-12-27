@@ -45,6 +45,13 @@ python tests/recovery_message/run_suite.py artifacts/recovery-message/new-1 --co
 请接手 codex/recovery-message-runner，完成一轮真实 iOS Simulator 前台消息验收。用固定 Maestro CLI 让 B 在已打开的空会话内收到 A 经 API 发送的唯一消息。验收覆盖七阶段 journal、UI 原件、API、数据库、独立清理与跨进程离线复核。
 
 1. 阅读 AGENTS.md、本文、RECOVERY_MESSAGE_ACCEPTANCE.md、IOS_VALIDATION.md 和 FIXTURE_CONTRACTS.md。核对当前分支、远端 HEAD 和产品只读 checkout，确认包含 df0b9c4。保护其他分支、既有服务、模拟器数据和历史收据。使用 Git 忽略的全新私有目录，测试凭据只通过 fixture 在本机传递。
+
+用下列命令预检变更。确认选出 message.recovery、message.dispatch 和 message.ios.single.foreground。逐项核对 prerequisites、blocked 和 live_checks。plan 只列计划，执行结论以对应运行收据为准。
+
+~~~bash
+"$PYTHON" scripts/single_plan.py plan --changed scripts/run_recovery_message.py scripts/artifact_index.py
+~~~
+
 2. 先用替身复跑两个固定阶段。检查父进程两次管道事件之间的等待上限。当前设备模式 poll 为 550 秒，期间可能串行执行 Metro、simctl、Maestro test 和 hierarchy。用可控时钟或模拟事件验证合法慢启动和驱动卡死两种情况。若父进程可能提前杀死正常 worker，按阶段设置有限预算或发出有界进度事件，保留超时诊断、停止和回收证明。
 3. 保存最新 simctl 清单，用 single_plan.py doctor 初筛。锁内复核唯一 Booted 的专用设备、UDID、runtime、Expo Go 54、JDK 17 和 Maestro 2.14.0。按 iOS 指南启动本地 --no-dev Metro 并打开对应项目。核对项目根、SDK、回环 API、bundle 摘要和当前游客页。旧账号、系统弹窗或 Bottom Sheet 未排除时保留现场。优先使用可证明归属的新测试状态，禁止清除他人数据。
 ~~~bash

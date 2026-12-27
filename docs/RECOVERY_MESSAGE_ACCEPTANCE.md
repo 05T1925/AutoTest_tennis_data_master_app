@@ -48,6 +48,10 @@ GET 统计 A 的 by-client-id 和 B 的会话历史，包括中断后的只读�
 
 复检前比对八场 API 归档中记录的九份源码摘要，全部匹配 4ad23da 和产品 206b5e9。修复后只读重算的 `matrix-final-review.json` 与原矩阵逐项一致。历史总计 7 次 POST、37 次业务 GET、6 次 SIGKILL 和 8 份成功清理。复检新增真实业务写入、设备运行和数据库实验均为 0。
 
+## 变更选例复查
+
+对 df0b9c4 修改的 5 个 Python 文件执行 single_plan.py plan，原结果为 5 个 unmapped，直接命中 0 项。补齐映射后，同一输入命中 message.recovery、message.dispatch 和 message.ios.single.foreground，unmapped 为 0。仅修改恢复测试时选出离线检查。实际预检缺少专用库和设备配置，后端与 iOS 单列缺项，execution 为 not_run。两个新增反例均先失败后通过，选例测试 10 项通过，最终全量 303 项通过。私有复核目录见上节，文件为 plan-before.json、plan-final.json 和 full-with-plan.log。
+
 ## 代码边界与下一步执行提示语
 
 单次 sender 仅增加 owner 与阶段钩子，数据库 verifier 增加事务内中断点。共享 artifact_index 与 process_recovery 增加消息专属检查、恢复观察核验和锁诊断。原始恢复分支、Activity、账号隔离、post-video 和产品仓的专项路径均独立。内部调研的本机路径、证据等级及访问结果仅保存在 research-private.json、research-access.json、research-gitlab.json。

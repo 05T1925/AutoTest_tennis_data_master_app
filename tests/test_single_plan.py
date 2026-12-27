@@ -42,6 +42,30 @@ class SinglePlanTest(unittest.TestCase):
             self.assertNotIn("inventory", str(result["blocked"].get(planner.DISPATCH)))
             self.assertEqual(result["execution"], "not_run")
 
+    def test_message_recovery_changes_select_offline_backend_and_device_checks(self):
+        paths = ["scripts/artifact_index.py", "scripts/process_recovery.py", "scripts/recovery_message_adapter.py",
+                 "scripts/recovery_message_evidence.py", "scripts/run_recovery_message.py"]
+        with patch.dict(os.environ, {}, clear=True):
+            result = planner.plan(paths)
+        self.assertFalse(result["unmapped"])
+        self.assertEqual(set(result["direct"]), {"message.recovery", planner.DISPATCH, planner.FOREGROUND})
+        for selection in result["direct"].values():
+            self.assertEqual(selection["changed"], sorted(paths))
+        self.assertEqual(set(result["blocked"]), {planner.DISPATCH, planner.FOREGROUND})
+        self.assertEqual(result["blocked"][planner.DISPATCH], ["dedicated test DSN"])
+        self.assertIn("inventory:unobserved", result["blocked"][planner.FOREGROUND])
+        self.assertEqual(result["execution"], "not_run")
+
+    def test_recovery_test_changes_alone_only_request_offline_checks(self):
+        paths = ["tests/test_recovery_message_adapter.py", "tests/test_process_recovery.py",
+                 "tests/test_artifact_index.py", "tests/recovery_message/run_suite.py",
+                 "tests/recovery_message/check_experiments.py", "tests/recovery/worker.py"]
+        result = planner.plan(paths + ["tests/other.py"])
+        self.assertEqual(result["unmapped"], ["tests/other.py"])
+        self.assertEqual(set(result["direct"]), {"message.recovery"})
+        self.assertEqual(result["direct"]["message.recovery"]["changed"], sorted(paths))
+        self.assertFalse(result["blocked"])
+
     def test_read_state_requires_list_start_separate_from_open_chat(self):
         result = planner.plan(["app/app/(tabs)/messages.tsx", "app/app/chat/[id].tsx"])
         self.assertIn(planner.UNREAD, result["direct"])

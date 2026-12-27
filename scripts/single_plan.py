@@ -21,12 +21,24 @@ DISPATCH = "message.dispatch"
 RUNNER = "scripts/run_ios_expo_go_fixture_flow.py"
 CHAT = "app/app/chat/[id].tsx"
 SERVICE = "backend/app/messages/service.py"
+RECOVERY_SOURCES = ["scripts/artifact_index.py", "scripts/process_recovery.py", "scripts/recovery_message_adapter.py",
+                    "scripts/recovery_message_evidence.py", "scripts/run_recovery_message.py"]
 UI = ["device-bound JUnit", "hierarchy and screenshot at each checkpoint", "Metro bundle and source hashes"]
 MESSAGE = ["fixture identity", "canonical intent", "HTTP result", "by-client-id", "one live DB row", "cleanup"]
 FEATURES = {
+    "message.recovery": {
+        "sources": [*RECOVERY_SOURCES, "tests/test_artifact_index.py", "tests/test_process_recovery.py",
+                    "tests/test_recovery_message_adapter.py", "tests/recovery/*.py", "tests/recovery_message/*.py"],
+        "scope": "offline",
+        "preconditions": ["isolated temporary files and synthetic UI, API and cleanup inputs"],
+        "expected": "Recovery preserves the original outcome, checks stage evidence and never replays a write.",
+        "required": ["worker exit codes", "stage journal", "POST counts", "index and recovery verdicts"],
+        "supporting": ["two-round scenario comparison", "read-only review of available archived experiments"],
+    },
     DISPATCH: {
-        "sources": ["scripts/send_foreground_fixture_message.py", "adapters/tennis_backend/mobile_message_fixture.py",
-                    "scripts/verify_foreground_fixture_message.py", "tests/test_foreground_message_sender.py", SERVICE],
+        "sources": [*RECOVERY_SOURCES, "scripts/send_foreground_fixture_message.py",
+                    "adapters/tennis_backend/mobile_message_fixture.py", "scripts/verify_foreground_fixture_message.py",
+                    "tests/test_foreground_message_sender.py", SERVICE],
         "scope": "backend",
         "preconditions": ["two-process substitute with independent POST counter", "fresh isolated A/B fixture"],
         "expected": "At most one message POST across paths and restarts. Recovery only reads the original ID.",
@@ -44,12 +56,12 @@ FEATURES = {
         "supporting": ["prior failed prompts and their recovery links"],
     },
     FOREGROUND: {
-        "sources": [RUNNER, CHAT, "maestro/ios-message-b-ready.yaml", "maestro/ios-message-list-ready.yaml",
-                    "maestro/message/b-receive.yaml"],
+        "sources": [*RECOVERY_SOURCES, RUNNER, CHAT, "maestro/ios-message-b-ready.yaml",
+                    "maestro/ios-message-list-ready.yaml", "maestro/message/b-receive.yaml"],
         "scope": "ios",
         "preconditions": ["fresh isolated A/B fixture", "B already in the empty target chat before A sends"],
         "expected": "B receives the exact run-scoped body once in the open conversation.",
-        "required": [*UI, *MESSAGE, "b-chat-received.png"],
+        "required": [*UI, *MESSAGE, "b-chat-ready.png", "b-chat-received.png"],
         "supporting": ["pre-refresh screenshot"],
     },
     UNREAD: {
@@ -71,7 +83,7 @@ FEATURES = {
     },
     "archive.inspect": {
         "sources": ["scripts/run_manifest.py", "scripts/inspect_single_run.py", "scripts/single_plan.py",
-                    "scripts/run_single_experiment.py"],
+                    "scripts/run_single_experiment.py", "tests/test_single_plan.py"],
         "scope": "offline",
         "preconditions": ["private archive and unambiguous run ID"],
         "expected": "Recheck Activity and foreground archives with original failures, recovery and independent cleanup.",
