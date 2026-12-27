@@ -39,3 +39,31 @@ python tests/recovery_message/run_suite.py artifacts/recovery-message/new-1 --co
 ~~~
 
 逐场景比较退出码、阶段、API、UI、verifier、恢复次数、POST、cleanup 字段和索引文件集合。每份索引和清理收据按原始字节校验。独立 run 的身份和时间会改变原始 SHA-256，比较文件保留两份实际摘要。替身 JUnit 仅记录 Python 测试及离线模拟 UI。
+
+## 下一轮执行提示语
+
+请接手 codex/recovery-message-runner，完成一轮真实 iOS Simulator 前台消息验收。用固定 Maestro CLI 让 B 在已打开的空会话内收到 A 经 API 发送的唯一消息。验收覆盖七阶段 journal、UI 原件、API、数据库、独立清理与跨进程离线复核。
+
+1. 阅读 AGENTS.md、本文、RECOVERY_MESSAGE_ACCEPTANCE.md、IOS_VALIDATION.md 和 FIXTURE_CONTRACTS.md。核对当前分支、远端 HEAD 和产品只读 checkout，确认包含 df0b9c4。保护其他分支、既有服务、模拟器数据和历史收据。使用 Git 忽略的全新私有目录，测试凭据只通过 fixture 在本机传递。
+2. 先用替身复跑两个固定阶段。检查父进程两次管道事件之间的等待上限。当前设备模式 poll 为 550 秒，期间可能串行执行 Metro、simctl、Maestro test 和 hierarchy。用可控时钟或模拟事件验证合法慢启动和驱动卡死两种情况。若父进程可能提前杀死正常 worker，按阶段设置有限预算或发出有界进度事件，保留超时诊断、停止和回收证明。
+3. 保存最新 simctl 清单，用 single_plan.py doctor 初筛。锁内复核唯一 Booted 的专用设备、UDID、runtime、Expo Go 54、JDK 17 和 Maestro 2.14.0。按 iOS 指南启动本地 --no-dev Metro 并打开对应项目。核对项目根、SDK、回环 API、bundle 摘要和当前游客页。旧账号、系统弹窗或 Bottom Sheet 未排除时保留现场。优先使用可证明归属的新测试状态，禁止清除他人数据。
+~~~bash
+"$PYTHON" scripts/single_plan.py doctor --inventory "$INVENTORY" --device "$IOS_DEVICE_ID"
+~~~
+
+4. 使用新建的本机专用空库、合成 A/B 和与产品配置匹配的回环网络。由 runner 启动 fixture，记录本轮 PID 和资源归属。确认 doctor 输出及现场检查均满足条件后，按下面的正常入口运行一次，NEW_DIR 必须是尚不存在的绝对路径。PYTHON 指向满足依赖的解释器。退出非零时直接检查原目录，禁止再次调用发送入口补证据。
+
+~~~bash
+"$PYTHON" scripts/run_recovery_message.py --app-repo "$APP_REPO" --device "$IOS_DEVICE_ID" --fault none --output "$NEW_DIR"
+~~~
+
+5. 验证 B 进入本轮 A 的空聊天后才发布 intent。A 消息 POST 恰好 1 次，响应 201，by-client-id 与 B 历史、数据库的 message_id 一致。B 保持原聊天页，唯一正文出现。两个 JUnit 均为指定设备和登记 flow 的单用例成功，原件与带身份副本一致。分别核对 b-chat-ready.png、b-chat-received.png、对应 hierarchy、阶段收据和设备锁释放。数据库只读验证双方有效成员、唯一记录、sent、deleted_at 为空。独立回读 schema 和临时文件消失，fixture 和 worker 已退出。
+6. 退出执行进程后，用两个新进程分别运行下列只读检查。对比检查前后的原件摘要、恢复收据数和 POST 到达记录。执行程序、索引和恢复检查均退出 0，设备级恢复报告为 passed 且 replay_allowed=false，才计为完整通过。使用 run/ 作为恢复入口，ui/ 保存同次尝试的原始材料。
+
+~~~bash
+"$PYTHON" scripts/artifact_index.py "$NEW_DIR/run"
+"$PYTHON" scripts/recovery_message_adapter.py "$NEW_DIR/run"
+~~~
+
+7. UI、API、数据库、索引、恢复与清理逐项报告。阻塞时注明发生在环境、数据、用例、产品行为或证据采集的哪个环节，并保留首个失败。结果未知时只做原身份的只读恢复。设备不可用时继续完成超时边界测试和归档复核，UI 标记未运行。基线完整通过且现场具备新的独立游客起点后，另用新 fixture 做一次 after_receive，预期 worker 退出 -9、原始 verifier 未完成、恢复只读查询、总 POST 仍为 1、整体 evidence_incomplete。
+8. 复跑专项两轮、全量单测、适用静态检查与 YAML 语法检查。检查变更范围、私有产物和凭据模式，更新验收记录。按 AGENTS.md 的 noreply 身份分批提交、推送当前专项分支，回读 SHA。产品仓只读。交付附每场 run_id、原始失败、实测和替身结果、收据路径及遗留阻塞。

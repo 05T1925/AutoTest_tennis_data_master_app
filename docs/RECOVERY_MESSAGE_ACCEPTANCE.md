@@ -28,8 +28,28 @@ GET 统计 A 的 by-client-id 和 B 的会话历史，包括中断后的只读�
 - api-verified/none/run/cleanup.json 保留 worker 的 NameError。该场原始 cleanup_failed，父进程独立资源回读通过。worker-repro.log 先复现，worker-fixed/ 验证修复。api-verified/after_post/fixture.log 保留一次准备阶段 OSError，服务没有输出 prepared 身份，该批次数据库独立回查测试 schema 为 0。该次缺少完整 fixture 身份与独立 cleanup 收据，未列入矩阵。
 - 全部四个临时集群均已停机并移除。最终八场各有 schema、临时文件、fixture 退出回读，设备锁不适用。替身测试另有设备锁缺失反例。真实 API 实验仅处理本轮自建子进程。
 
+## 复检 4ad23da 与修复 df0b9c4
+
+使用历史单机前台归档中 B 就绪、接收两份真实 Maestro JUnit 做只读格式检查。两份 testcase.file 均为仓库相对路径。原设备入口传入绝对路径作为预期值，两份历史报告均被误拒。改为以登记的相对路径为准，两份报告均通过路径、设备和结果核验。历史报告仅用于格式对照。
+
+新增 5 项 worker 回归，串起 RunRecorder、固定 flow 阶段、消息发送、原件索引和离线检查。Maestro 输出、设备、HTTP、数据库与清理均由替身提供。通过设备代码分支的合成收据只作为专项测试材料。
+
+| 输入 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 登记 flow 相对路径 | B 就绪被拒，0 POST | 两阶段通过，1 POST |
+| 登记 flow 的当前 checkout 绝对路径 | 通过 | 通过，另验证原图缺失和损坏 |
+| 同名 flow 来自其他目录 | 拒绝 | 拒绝，0 POST |
+| 就绪阶段仅有个人页截图 | 误通过，1 POST | 拒绝，0 POST |
+| 接收阶段仅有空会话截图 | 缺少专用断言 | 接收失败，API 成功，1 POST，禁止重发 |
+
+归档原图缺失时，独立索引命令现在拒绝通过，恢复检查同时给出 `evidence_incomplete` 和 `evidence=incomplete`。图像校验覆盖指定截图路径、唯一性、PNG 首尾和内容摘要，聊天内容由当步页面树验证。单测使用合成图片，未运行图像内容识别。
+
+复检的私有记录位于 `artifacts/recovery-message/review-4ad23da/`。修复前的反例见 `verified-before/` 和 `missing-source/`。最终 `full-final.log` 为 301 项通过，`final-1/` 和 `final-2/` 各 32 项通过，`final-comparison.json` 的逐场景比较一致。Python 编译、28 个入口帮助、Bash、Node、git diff 检查及 Maestro 2.14.0 的 25 个 YAML 语法检查通过。
+
+复检前比对八场 API 归档中记录的九份源码摘要，全部匹配 4ad23da 和产品 206b5e9。修复后只读重算的 `matrix-final-review.json` 与原矩阵逐项一致。历史总计 7 次 POST、37 次业务 GET、6 次 SIGKILL 和 8 份成功清理。复检新增真实业务写入、设备运行和数据库实验均为 0。
+
 ## 代码边界与下一步执行提示语
 
 单次 sender 仅增加 owner 与阶段钩子，数据库 verifier 增加事务内中断点。共享 artifact_index 与 process_recovery 增加消息专属检查、恢复观察核验和锁诊断。原始恢复分支、Activity、账号隔离、post-video 和产品仓的专项路径均独立。内部调研的本机路径、证据等级及访问结果仅保存在 research-private.json、research-access.json、research-gitlab.json。
 
-下一轮从远端 codex/recovery-message-runner 接手，先读取 AGENTS.md、本说明及 runner 说明。只读复核 matrix-final.json 与原始日志。先核对设备 owner、游客状态、Metro bundle 与 SDK，再以新 fixture 验证固定 B ready 和 B receive 的设备 JUnit、截图、页面树与锁回读。另开独立 worktree 设计 Activity 和 Post 的适配器。Activity 以 owner、唯一活动 ID 和软删除字段为准，保存和删除分别登记 intent。Post 绑定发布请求、媒体摘要与唯一帖子 ID，区分上传完成与发布确认。先用替身覆盖迟到、重入和未知结果，再安排新隔离实验，已结束 run 只读复核。
+下一轮按 [单 Simulator 前台验收提示语](RECOVERY_MESSAGE_RUNNER.md#下一轮执行提示语) 接手。后续 Activity 恢复按 owner 和唯一活动 ID 核对软删除，为保存与删除分别登记 intent。Post 恢复绑定媒体摘要、草稿和唯一帖子 ID，分别记录上传与发布确认。
