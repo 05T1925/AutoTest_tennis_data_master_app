@@ -7,6 +7,7 @@ import fcntl
 import json
 import multiprocessing
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -183,7 +184,7 @@ def worker(pipe, output, app, path, fault, device):
 
         def cleanup():
             stack.close()
-            pipe.send(('stop', run_id))
+            pipe.send(('stop', fixture['run_id']))
             process_exit = pipe.recv()
             checkpoint('cleanup_running')
             return probe_cleanup(fixture, output, device, process_exit)
@@ -309,7 +310,14 @@ def experiment(app, output, fault, device):
         try:
             exit_code = stop_owned(server)
             record['fixture_exit'] = exit_code
-            if fixture:
+            if fixture is None:
+                prepared = re.search(r'^Preparing run_id=([0-9a-f]{12}) ', log.read_text(), re.MULTILINE)
+                if prepared:
+                    dsn, database = local_database()
+                    partial = check_cleanup(dsn, database, prepared[1], output)
+                    write_exclusive(output, 'partial-cleanup.json', partial)
+                    record.update(run_id=prepared[1], post_count=partial['message_post_count'])
+            else:
                 cleanup = probe_cleanup(fixture, output, device, exit_code)
                 write_exclusive(output, 'independent-cleanup.json', cleanup)
                 record['post_count'] = cleanup['write_count']

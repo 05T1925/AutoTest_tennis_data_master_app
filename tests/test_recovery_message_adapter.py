@@ -5,7 +5,10 @@ import secrets
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 from uuid import uuid4
+
+from scripts import run_recovery_message as runner
 
 from scripts.artifact_index import EvidenceError, canonical, digest, validate_index, write_exclusive
 from scripts.verify_foreground_fixture_message import classify_rows
@@ -341,6 +344,49 @@ class RecoveryMessageAdapterTests(unittest.TestCase):
         inspection = inspect_recovery(self.run_dir)
         self.assertEqual(inspection["status"], "manual_review_required")
         self.assertEqual(len(list((self.run_dir / ".recovery").glob("*.json"))), 2)
+
+    def test_worker_requests_owned_teardown_before_independent_probe(self):
+        output = self.root / 'worker'
+        output.mkdir(mode=0o700)
+        source = output / 'fixture.json'
+        write_exclusive(output, source.name, self.fixture)
+        service = output / 'backend/app/messages/service.py'
+        service.parent.mkdir(parents=True)
+        service.touch()
+        pipe = Mock()
+        pipe.recv.return_value = 130
+        observed = []
+
+        def request(host, method, path, **kwargs):
+            if path.endswith('phone-login') and kwargs['payload']['phone'] == self.fixture['accounts']['B']['phone']:
+                return 200, {'user': {'user_id': self.recipient_id}, 'access_token': uuid4().hex}
+            if method == 'GET' and path.endswith('/messages'):
+                return 200, {'items': [self.api.message] if self.api.message else []}
+            return self.api(host, method, path, **kwargs)
+
+        def verify(path, expected_message_id, on_read):
+            on_read()
+            fields = ('message_id', 'client_message_id', 'sender_user_id', 'conversation_id',
+                      'message_type', 'status', 'text_content', 'deleted_at')
+            return classify_rows(self.fixture, [self.sender_id, self.recipient_id],
+                                 [tuple(self.api.message[k] for k in fields)], expected_message_id=expected_message_id)
+
+        def cleanup(fixture, directory, device, code):
+            observed.append((pipe.send.call_args.args[0], code))
+            return dict(independent=True, schema_absent=True, fixture_files_absent=True, processes_stopped=True,
+                        run_id=self.run_id, schema=self.fixture['schema'], device_lock_released='not_applicable',
+                        write_count=self.post_count())
+
+        with patch.object(runner, 'api_request', request), patch.object(runner, 'verify', verify), \
+                patch.object(runner, 'probe_cleanup', cleanup), patch.object(runner, 'head', return_value='a' * 40), \
+                patch('os.dup2'):
+            runner.worker(pipe, output, output, source, 'none', None)
+        self.assertEqual(observed, [(('stop', self.run_id), 130)])
+        self.assertEqual(self.post_count(), 1)
+        pipe.send.assert_called_with(('done', 'evidence_incomplete'))
+        report = inspect_recovery(output / 'run')
+        self.assertEqual((report['api'], report['business_verifier'], report['cleanup']), ('passed',) * 3)
+        self.assertEqual(report['ui'], 'not_run')
 
     def test_edited_result_rejected(self):
         self.execute_adapter(self.api)

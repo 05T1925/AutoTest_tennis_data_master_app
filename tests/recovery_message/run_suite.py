@@ -33,7 +33,7 @@ def read(path):
 
 
 def summarize(case):
-    root = case / 'artifacts/run'
+    root = case / 'worker/run' if (case / 'worker/run').exists() else case / 'artifacts/run'
     manifest = read(root / 'manifest.json')
     child = read(case / 'child.json')
     recoveries = sorted((root / '.recovery').glob('*.json'))
@@ -68,7 +68,8 @@ def compare(first, second):
         changes = [k for k in a if (bool(a[k]) != bool(b[k]) if k in variable else a[k] != b[k])]
         hashes = {key: [a[key], b[key]] for key in ('artifact_index_sha256', 'cleanup_sha256')}
         for directory, record in ((first, a), (second, b)):
-            root = directory / 'cases' / record['scenario'] / 'artifacts/run'
+            case = directory / 'cases' / record['scenario']
+            root = case / 'worker/run' if (case / 'worker/run').exists() else case / 'artifacts/run'
             for key, name in [('artifact_index_sha256', 'artifact-index.json'), ('cleanup_sha256', 'cleanup.json')]:
                 if record[key] and sha256(root / name) != record[key]:
                     changes.append(name)
