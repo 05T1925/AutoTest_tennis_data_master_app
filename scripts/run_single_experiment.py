@@ -36,6 +36,7 @@ MARKERS = {
 ROOT_RECEIPTS = {
     "intent.json": "intent", "dispatch.json": "dispatch", "send.json": "api", "recovery.json": "recovery",
     "database.json": "verify", "save-intent.json": "save_intent", "delete-intent.json": "delete_intent",
+    "save-binding.json": "save_binding",
     "verified-by-id.json": "verify", "cleanup.json": "cleanup",
 }
 
@@ -50,6 +51,8 @@ def _sources(task, stage=None):
              "adapters/tennis_backend/mobile_message_fixture.py", "scripts/inspect_single_run.py"]
     if task == ACTIVITY:
         paths += ["scripts/activity_delete.py", "scripts/verify_activity_state.py",
+                  "scripts/activity_recovery_adapter.py", "scripts/activity_recovery_evidence.py",
+                  "scripts/activity_recovery_supervisor.py",
                   "adapters/tennis_backend/probe_activity_api.py", _flow("activity-confirm-delete")]
     else:
         paths += ["scripts/send_foreground_fixture_message.py", "scripts/verify_foreground_fixture_message.py"]
@@ -122,6 +125,19 @@ class RunRecorder:
             devices={role: identity}, flow_revision="working-tree", owner="fixed_cli")
         manifest.update(single_run_version=2, status="running", metro=metro, source_hashes=_sources(task), stages=[])
         manifest["evidence"].update(files={}, fixture_log="fixture.log")
+        if task == ACTIVITY:
+            manifest["activity_recovery"] = {
+                "version": 1,
+                "replay_allowed": False,
+                "expected_business_writes": 2 if not reused_save else 1,
+                "title": f"AutoTest private practice {run_id}",
+                "owner_user_id": fixture["accounts"]["A"]["user_id"],
+                "arrivals": "activity-arrivals.jsonl",
+                "actions": {
+                    "save": {"intent": "save-intent.json", "operation": "create"},
+                    "delete": {"intent": "delete-intent.json", "operation": "delete"},
+                },
+            }
         path = run_dir / "manifest.json"
         if reused_save:
             _bind_save(manifest, reused_save)
@@ -289,6 +305,29 @@ class RunRecorder:
                 # Preserve the first snapshot. Final teardown records the terminal count and digest.
                 require(self.evidence["files"].get(str(snapshot.relative_to(self.run_dir))),
                         "Missing original POST snapshot index.")
+        activity_arrivals = self.lifecycle / "activity-arrivals.jsonl"
+        if activity_arrivals.exists():
+            original = _read(activity_arrivals)
+            snapshot = self.run_dir / activity_arrivals.name
+            if not snapshot.exists():
+                _replace(snapshot, original)
+                self._index(snapshot)
+            else:
+                relative = str(snapshot.relative_to(self.run_dir))
+                recorded = self.evidence["files"].get(relative)
+                require(recorded, "Missing original Activity arrival snapshot index.")
+                if recorded["sha256"] != hashlib.sha256(original).hexdigest():
+                    # Activity arrivals can grow after the first save collect.
+                    # Keep the first bytes as a separate immutable diagnostic,
+                    # then publish the terminal arrival set for final recovery.
+                    initial = self.run_dir / "activity-arrivals.initial.jsonl"
+                    if not initial.exists():
+                        _replace(initial, _read(snapshot))
+                        self._index(initial, source=snapshot)
+                    _replace(snapshot, original)
+                    self.evidence["files"].pop(relative, None)
+                    self._index(snapshot, source=activity_arrivals)
+            self.evidence["activity_arrivals"] = str(snapshot.relative_to(self.run_dir))
         for canonical, name in MARKERS.items():
             source, target = self.lifecycle / canonical, self.run_dir / name
             if not source.exists():

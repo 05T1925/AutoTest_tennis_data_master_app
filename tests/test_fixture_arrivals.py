@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters/tennis_backend"))
-from mobile_message_fixture import observe_message_posts
+from mobile_message_fixture import observe_activity_requests, observe_message_posts
 
 
 class FixtureArrivalTest(unittest.IsolatedAsyncioTestCase):
@@ -51,3 +51,40 @@ class FixtureArrivalTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(OSError):
             await self.observed(scope, None, None)
         self.app.assert_not_awaited()
+
+
+class ActivityFixtureArrivalTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = root / "activity-arrivals.jsonl"
+        self.app = AsyncMock()
+        self.observed = observe_activity_requests(self.app, root, "abc123def456")
+
+    async def test_create_and_delete_record_arrival_before_response_and_capture_identity(self):
+        async def app(scope, receive, send):
+            await send({"type": "http.response.start", "status": 201})
+            await send({"type": "http.response.body", "body": b'{"tennis_activity_id":"activity-1"}'})
+        self.app.side_effect = app
+        start = {"type": "http.response.start", "status": 200}
+        await self.observed({"type": "http", "method": "POST", "path": "/api/v1/tennis-activities",
+                             "headers": [(b"x-request-id", b"save-request")]}, None, AsyncMock())
+        async def delete_app(scope, receive, send):
+            await send(start)
+        self.app.side_effect = delete_app
+        await self.observed({"type": "http", "method": "DELETE",
+                             "path": "/api/v1/tennis-activities/activity-1", "headers": []}, None, AsyncMock())
+        events = [json.loads(line) for line in self.path.read_text().splitlines()]
+        self.assertEqual([event["stage"] for event in events], [
+            "activity_arrival", "activity_response", "activity_arrival", "activity_response",
+        ])
+        self.assertEqual([event["operation"] for event in events[::2]], ["create", "delete"])
+        self.assertEqual(events[1]["activity_id"], "activity-1")
+        self.assertEqual(events[2]["activity_id"], "activity-1")
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    async def test_non_activity_paths_and_invalid_post_shape_are_not_counted(self):
+        for scope in ({"type": "http", "method": "POST", "path": "/api/v1/tennis-activities/activity-1"},
+                      {"type": "http", "method": "GET", "path": "/api/v1/tennis-activities"},
+                      {"type": "websocket", "method": "POST", "path": "/api/v1/tennis-activities"}):
+            await self.observed(scope, None, None)
+        self.assertFalse(self.path.exists())

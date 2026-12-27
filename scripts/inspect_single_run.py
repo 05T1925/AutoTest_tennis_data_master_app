@@ -627,7 +627,7 @@ def inspect_run(run_id: str, *, root: Path | None = None, manifest_path: Path | 
         return report
     check("fixture", checks.fixture_log)
     stages_ok = check("attempts", checks.stages)
-    if archive.version >= 2 or (archive.current and checks.task != ACTIVITY):
+    if checks.task != ACTIVITY and (archive.version >= 2 or archive.current):
         check("arrivals", checks.message_arrivals)
     if checks.task == ACTIVITY:
         if stages_ok and check("ui", checks.activity):

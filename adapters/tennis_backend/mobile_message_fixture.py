@@ -14,6 +14,7 @@ import signal
 import socket
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -57,7 +58,8 @@ def local_database() -> tuple[str, str]:
     user = quote(params["user"], safe="")
     if "password" in params:
         user += f":{quote(params['password'], safe='')}"
-    options = urlencode({"hostaddr": "127.0.0.1", "connect_timeout": 5, "sslmode": "disable"})
+    options = urlencode({"hostaddr": "127.0.0.1", "connect_timeout": 5, "sslmode": "disable",
+                         "client_encoding": "utf8"})
     return f"postgresql://{user}@127.0.0.1:{params['port']}/{dbname}?{options}", dbname
 
 
@@ -93,6 +95,96 @@ def observe_message_posts(app, directory, run_id, conversation_id):
     return observed
 
 
+_ACTIVITY_PATH = re.compile(r"^/api/v1/tennis-activities(?:/([^/]+))?/?$")
+
+
+def _scope_header(scope, name):
+    wanted = name.lower().encode("ascii")
+    for key, value in scope.get("headers", ()):
+        if key.lower() == wanted:
+            try:
+                return value.decode("ascii")
+            except UnicodeDecodeError:
+                return None
+    return None
+
+
+def _activity_id_from_response(raw):
+    if not raw or len(raw) > 1024 * 1024:
+        return None
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError, UnicodeDecodeError):
+        return None
+
+    def find(item):
+        if isinstance(item, dict):
+            candidate = item.get("tennis_activity_id") or item.get("activity_id")
+            if isinstance(candidate, str) and candidate:
+                return candidate
+            for child in item.values():
+                found = find(child)
+                if found:
+                    return found
+        elif isinstance(item, list):
+            for child in item:
+                found = find(child)
+                if found:
+                    return found
+        return None
+
+    return find(value)
+
+
+def observe_activity_requests(app, directory, run_id):
+    """Record Activity arrival before dispatch and response metadata after it."""
+    path = directory / "activity-arrivals.jsonl"
+    started = False
+
+    async def observed(scope, receive, send):
+        nonlocal started
+        match = _ACTIVITY_PATH.fullmatch(scope.get("path", ""))
+        method = scope.get("method")
+        if scope.get("type") != "http" or method not in {"POST", "DELETE"} or not match:
+            return await app(scope, receive, send)
+        operation = ("create" if method == "POST" and match.group(1) is None else
+                     "delete" if method == "DELETE" and match.group(1) else None)
+        if operation is None:
+            return await app(scope, receive, send)
+        if not started:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600))
+            started = True
+        arrival_id = str(uuid.uuid4())
+        object_id = match.group(1)
+        arrival = {"kind": "activity_arrival", "operation": operation, "method": method,
+                   "endpoint": scope.get("path"), "arrival_id": arrival_id,
+                   "request_id": _scope_header(scope, "x-request-id"), "activity_id": object_id}
+        record_fixture_event(path, run_id, "activity_arrival", **arrival)
+        response_status = None
+        response_body = bytearray()
+
+        async def capture(message):
+            nonlocal response_status
+            if message.get("type") == "http.response.start":
+                response_status = message.get("status")
+            elif message.get("type") == "http.response.body":
+                chunk = message.get("body", b"")
+                if len(response_body) <= 1024 * 1024:
+                    response_body.extend(chunk[: 1024 * 1024 + 1 - len(response_body)])
+            await send(message)
+
+        try:
+            return await app(scope, receive, capture)
+        finally:
+            response = {"kind": "activity_response", "operation": operation, "method": method,
+                        "endpoint": scope.get("path"), "arrival_id": arrival_id,
+                        "http_status": response_status,
+                        "activity_id": object_id or _activity_id_from_response(bytes(response_body))}
+            record_fixture_event(path, run_id, "activity_response", **response)
+
+    return observed
+
+
 def write_private_json(path: Path, value: dict) -> None:
     path = path.expanduser()
     if path.is_symlink():
@@ -114,7 +206,8 @@ def check_namespace(dsn: str, database: str, schema: str, *, preflight: bool = F
     with psycopg.connect(dsn) as connection:
         connection.execute("SET TRANSACTION READ ONLY")
         identity = connection.execute("SELECT current_database(), to_regnamespace(%s) IS NULL", (schema,)).fetchone()
-        if identity != (database, True):
+        current_database = identity[0].decode() if isinstance(identity[0], bytes) else identity[0]
+        if (current_database, identity[1]) != (database, True):
             raise FixtureError(f"Could not confirm schema absent: {schema}.")
         if preflight and connection.execute(
             "SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace "
@@ -216,7 +309,9 @@ def serve(dsn: str, database: str, app_repo: Path, platform: str) -> None:
 
                 with get_connection() as connection:
                     actual = connection.execute("SELECT current_database() AS db, current_schema() AS ns").fetchone()
-                    if (actual["db"], actual["ns"]) != (database, schema):
+                    actual_db = actual["db"].decode() if isinstance(actual["db"], bytes) else actual["db"]
+                    actual_schema = actual["ns"].decode() if isinstance(actual["ns"], bytes) else actual["ns"]
+                    if (actual_db, actual_schema) != (database, schema):
                         raise FixtureError("Application pool did not resolve to this run's database and schema.")
                 from backend.app.main import app
 
@@ -239,7 +334,9 @@ def serve(dsn: str, database: str, app_repo: Path, platform: str) -> None:
                                      })
                 print(f"Seeded run_id={run_id}; fixture={fixture_path}; port={settings.backend_port}", flush=True)
                 # Schema is already initialized. Keep unrelated video/location startup jobs off.
-                observed = observe_message_posts(app, run_evidence, run_id, conversation)
+                observed = observe_message_posts(
+                    observe_activity_requests(app, run_evidence, run_id), run_evidence, run_id, conversation
+                )
                 config = uvicorn.Config(observed, lifespan="off", access_log=False, log_level="warning")
                 record_fixture_event(fixture_log, run_id, "serving", bind_host=HOST, port=settings.backend_port)
                 uvicorn.Server(config).run(sockets=[listener])
@@ -319,10 +416,34 @@ def check_cleanup(dsn: str, database: str, run_id: str, tmp_root: Path) -> dict:
         raw = arrivals.read_bytes()
     else:
         raw = b""
+    activity_arrivals = lifecycle / "activity-arrivals.jsonl"
+    activity_raw = b""
+    if activity_arrivals.exists():
+        if activity_arrivals.is_symlink() or (os.stat(activity_arrivals).st_mode & 0o077):
+            raise FixtureError("Fixture Activity arrival evidence must remain private (0600).")
+        activity_raw = activity_arrivals.read_bytes()
+    activity_events = []
+    for line in activity_raw.splitlines():
+        try:
+            event = json.loads(line)
+        except (ValueError, UnicodeDecodeError):
+            raise FixtureError("Fixture Activity arrival evidence is invalid.") from None
+        if not isinstance(event, dict) or event.get("run_id") != run_id:
+            raise FixtureError("Fixture Activity arrival identity mismatch.")
+        activity_events.append(event)
+    activity_requests = [event for event in activity_events if event.get("stage") == "activity_arrival"]
+    activity_responses = [event for event in activity_events if event.get("stage") == "activity_response"]
+    activity_create = sum(event.get("operation") == "create" for event in activity_requests)
+    activity_delete = sum(event.get("operation") == "delete" for event in activity_requests)
     return {"run_id": run_id, "schema": schema, "schema_absent": True,
             "fixture_files_absent": True, "cleanup_scope_sha256": cleanup_scope,
             "message_post_count": len(raw.splitlines()),
-            "message_posts_sha256": hashlib.sha256(raw).hexdigest()}
+            "message_posts_sha256": hashlib.sha256(raw).hexdigest(),
+            "activity_arrival_count": len(activity_requests),
+            "activity_create_count": activity_create,
+            "activity_delete_count": activity_delete,
+            "activity_response_count": len(activity_responses),
+            "activity_arrivals_sha256": hashlib.sha256(activity_raw).hexdigest()}
 
 
 def main() -> int:

@@ -50,6 +50,16 @@ FLOWS = {
        for name in UNREAD_STAGES},
 }
 
+MAESTRO_TIMEOUTS = {
+    "activity-prepare": 420,
+    "activity-save-detail": 420,
+    "activity-open-profile": 180,
+    "activity-profile-login": 180,
+    "activity-open-training": 180,
+    "activity-delete-prompt": 240,
+    "activity-delete-confirm": 240,
+}
+
 
 def read_fixture(path: Path) -> dict:
     original = path.expanduser()
@@ -211,31 +221,43 @@ def require_junit_identity(path, flow, device):
         raise FlowError("junit_device_or_flow_mismatch")
 
 
-def run_maestro(flow, output_dir, env, device):
+def run_maestro(flow, output_dir, env, device, stage=None):
+    if stage is None:
+        stage = next((name for name, paths in FLOWS.items() if flow in paths), None)
     output_dir.mkdir(exist_ok=True, mode=0o700)
     junit = output_dir / "junit.xml"
     command = [env["MAESTRO_BIN"], "test", "--device", device,
                "--debug-output", str(output_dir / "debug"), "--flatten-debug-output",
                "--test-output-dir", str(output_dir / "screenshots"),
                "--format", "junit", "--output", str(junit), str(flow)]
+    timeout_seconds = MAESTRO_TIMEOUTS.get(stage, 420)
+    timed_out = False
     try:
         result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True,
-                                timeout=420, pass_fds=device_fds())
+                                timeout=timeout_seconds, pass_fds=device_fds())
         output = result.stdout + result.stderr
         exit_code = result.returncode
     except subprocess.TimeoutExpired as error:
         output = (error.stdout or b"") + (error.stderr or b"")
         exit_code = 124
+        timed_out = True
     result_path = output_dir / "maestro.log"
     result_path.write_bytes(output[-131072:])
     os.chmod(result_path, 0o600)
+    if timed_out:
+        write_private(output_dir / "timeout-diagnostic.json", {
+            "stage": stage, "flow": str(flow.relative_to(ROOT)), "budget_seconds": timeout_seconds,
+            "exit_code": exit_code, "maestro_log": artifact_reference(result_path),
+        })
     summary = junit_summary(junit, exit_code)
+    summary["budget_seconds"] = timeout_seconds
+    summary["timed_out"] = timed_out
     if summary["status"] == "passed":
         require_junit_identity(junit, flow, device)
     return summary
 
 
-def check_empty_before_save(fixture, run_dir):
+def check_empty_before_save(fixture, run_dir, metadata=None):
     dsn, database = local_database()
     if fixture.get("database") != database:
         raise FlowError("fixture_database_mismatch")
@@ -243,15 +265,27 @@ def check_empty_before_save(fixture, run_dir):
     rows, _ = read_activity_state(dsn, fixture["schema"], title=title)
     if rows:
         raise FlowError("activity_already_recorded")
-    write_private(activity_intent_path(fixture, "save"), {
+    intent = {
         "run_id": fixture["run_id"], "schema": fixture["schema"], "title": title,
         "stage_dir": artifact_reference(run_dir), "outcome": "unknown",
-    })
+        "action": "create", "activity_id": None, "owner_user_id": fixture["accounts"]["A"]["user_id"],
+        "replay_allowed": False,
+    }
+    if metadata:
+        intent.update({key: metadata[key] for key in (
+            "owner_user_id", "device_id", "device_alias", "app_id",
+            "api_origin", "product_commit", "autotest_commit") if key in metadata})
+        intent.update(contract_version=1, request_id=metadata.get("request_id"),
+                      attempt_id=metadata.get("attempt_id"))
+        intent["bundle_sha256"] = metadata["metro"]["bundle_sha256"]
+    write_private(activity_intent_path(fixture, "save"), intent)
 
 
 def check_open_prompt(folder, metadata, before):
     prior = json.loads((folder / "receipt.json").read_text())
     prompt = folder / "prompt"
+    prompt_summary = json.loads((prompt / "summary.json").read_text())
+    prompt_junit = junit_summary(prompt / "junit.xml", 0)
     if (prior.get("stage") != "activity-delete" or prior.get("status") != "failed"
             or prior.get("reason") != "wrong_activity_dialog" or (folder / "junit.xml").exists()
             or prior.get("activity_id") != before["activity_id"]
@@ -259,8 +293,8 @@ def check_open_prompt(folder, metadata, before):
                 "run_id", "schema", "device_id", "app_id", "api_origin", "product_commit"))
             or prior.get("metro", {}).get("bundle_sha256") != metadata["metro"]["bundle_sha256"]
             or json.loads((folder / "database-before.json").read_text()) != before
-            or json.loads((prompt / "summary.json").read_text()) != junit_summary(prompt / "junit.xml", 0)
-            or junit_summary(prompt / "junit.xml", 0)["status"] != "passed"):
+            or any(prompt_summary.get(key) != value for key, value in prompt_junit.items())
+            or prompt_junit["status"] != "passed"):
         raise FlowError("invalid_open_prompt_evidence")
     require_junit_identity(prompt / "junit.xml", FLOWS["activity-delete"][0], metadata["device_id"])
     require_activity_row(json.loads((folder / "row.json").read_text()), before["run_id"])
@@ -295,13 +329,22 @@ def delete_activity(fixture, save_dir, activity_id, metadata, env, run_dir, open
     if login.get("user", {}).get("user_id") != before["owner_user_id"]:
         raise FlowError("activity_owner_mismatch")
     token = login["access_token"]
+    token_path = env.get("ACTIVITY_RECOVERY_TOKEN_PATH")
+    if token_path:
+        # The supervisor consumes this private hand-off after SIGKILL. It is
+        # never copied into the run archive and is removed after recovery.
+        write_private(Path(token_path).expanduser().absolute(), {
+            "run_id": fixture["run_id"], "activity_id": activity_id,
+            "owner_user_id": before["owner_user_id"], "access_token": token,
+        })
     write_private(run_dir / "api-before.json", verify_profile_activity(port, token, before))
     require_single_booted_simulator(device, env)
     if not open_prompt:
         capture_screenshot(device, run_dir / "row.png", env)
         _, tree = capture_hierarchy(device, run_dir / "row.json", env)
         require_activity_row(tree, fixture["run_id"])
-        prompt = run_maestro(FLOWS["activity-delete"][0], run_dir / "prompt", env, device)
+        prompt = run_maestro(FLOWS["activity-delete"][0], run_dir / "prompt", env, device,
+                             "activity-delete-prompt")
         write_private(run_dir / "prompt/summary.json", prompt)
         if prompt["status"] != "passed":
             raise FlowError("delete_prompt_failed")
@@ -311,11 +354,32 @@ def delete_activity(fixture, save_dir, activity_id, metadata, env, run_dir, open
     require_single_booted_simulator(device, env)
     current = database_receipt("activity_exists_private")
     write_private(run_dir / "api-at-dialog.json", verify_profile_activity(port, token, current))
-    write_private(intent, {**current, "device_id": device, "stage_dir": artifact_reference(run_dir),
-                           "bundle_sha256": metadata["metro"]["bundle_sha256"], "outcome": "unknown"})
+    write_private(intent, {**current, "action": "delete", "contract_version": 1,
+                           "request_id": metadata.get("request_id"),
+                           "attempt_id": metadata.get("attempt_id"),
+                           "owner_user_id": current["owner_user_id"], "device_id": device,
+                           "device_alias": metadata.get("device_alias"), "app_id": metadata.get("app_id"),
+                           "api_origin": metadata.get("api_origin"), "product_commit": metadata.get("product_commit"),
+                           "autotest_commit": metadata.get("autotest_commit"),
+                           "stage_dir": artifact_reference(run_dir),
+                           "bundle_sha256": metadata["metro"]["bundle_sha256"],
+                           "replay_allowed": False, "outcome": "unknown"})
     try:
-        summary = run_maestro(ROOT / "maestro/ios-activity-confirm-delete.yaml", run_dir, env, device)
+        summary = run_maestro(ROOT / "maestro/ios-activity-confirm-delete.yaml", run_dir, env, device,
+                              "activity-delete-confirm")
         metadata["junit_summary"] = summary
+        barrier = env.get("ACTIVITY_RECOVERY_BARRIER")
+        if barrier:
+            barrier_path = Path(barrier).expanduser().absolute()
+            write_private(barrier_path, {"run_id": fixture["run_id"], "activity_id": activity_id,
+                                         "stage": "after_confirm_before_verify", "request_id": metadata.get("request_id"),
+                                         "replay_allowed": False})
+            release = barrier_path.with_name(barrier_path.name + ".release")
+            deadline = time.monotonic() + int(env.get("ACTIVITY_RECOVERY_BARRIER_TIMEOUT", "300"))
+            while not release.exists():
+                if time.monotonic() >= deadline:
+                    raise FlowError("activity_recovery_barrier_timeout")
+                time.sleep(0.2)
     finally:
         # Even a timeout can follow a committed deletion. Only read from here.
         try:
@@ -405,6 +469,14 @@ def activity_proof(fixture, stage, folder, activity_id):
     if stage == "activity-save-detail":
         proof = verify_fixture_state(dsn, database, fixture, title, "activity_exists_private")
         write_private(folder / "create-receipt.json", proof)
+        intent_path = activity_intent_path(fixture, "save")
+        write_private(folder.parent / "save-binding.json", {
+            "run_id": fixture["run_id"], "schema": fixture["schema"],
+            "owner_user_id": proof["owner_user_id"], "activity_id": proof["activity_id"],
+            "request_id": json.loads(intent_path.read_text()).get("request_id"),
+            "intent_sha256": hashlib.sha256(intent_path.read_bytes()).hexdigest(),
+            "database_read_only": True, "status": proof["status"],
+        })
         return proof["activity_id"]
     proof = verify_fixture_state(dsn, database, fixture, title, "activity_soft_deleted")
     require_same_activity(proof, activity_id)
@@ -431,11 +503,14 @@ def execute_stage(recorder, stage, fixture, env, identity, save_dir, activity_id
             _, tree = capture_hierarchy(device, directory / "profile.json", flow_env)
             require_profile_training_tab(tree, fixture["run_id"])
         if stage == "activity-save-detail":
-            check_empty_before_save(fixture, directory)
+            check_empty_before_save(fixture, directory, receipt)
         if stage == "activity-delete":
             receipt["activity_id"] = activity_id
             summary = delete_activity(fixture, save_dir, activity_id, receipt, flow_env, directory, open_prompt)
         else:
+            # Keep the four-argument call compatible with existing callers that
+            # replace the Maestro runner. The runner derives the stage from the
+            # allowlisted flow when no explicit stage is supplied.
             summary = run_maestro(flow, directory, flow_env, device)
             receipt["junit_summary"] = summary
         if stage == "activity-save-detail" or (stage == "activity-delete" and summary["status"] == "passed"):
