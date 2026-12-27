@@ -4,7 +4,7 @@
 
 本轮在独立工作树 `/Users/lwt/Desktop/AutoTest-activity-recovery-adapter` 的 `codex/activity-recovery-adapter` 分支完成。任务 A 基线为 `884c5d330bdcc349be326fea588c8e98088266d7`。产品仓 `/Users/lwt/Desktop/tennis_data_master_app` 保持只读，分支为 `codex/app-android-message-flows`，HEAD 为 `206b5e9609143fb49fcc2b9ab71b206c05ce1907`，工作区没有改动。
 
-可执行代码提交为 `bb218600f82cf3f78607bb0f58b05ebb22359b76`，已推送到 `origin/codex/activity-recovery-adapter`。本轮验收文档在该代码验证后单独提交。
+主要可执行代码提交为 `bb218600f82cf3f78607bb0f58b05ebb22359b76`，已推送到 `origin/codex/activity-recovery-adapter`。随后在文档提交 `4880f2ccaf9bb59c3945d8f52e53f88bccff87c8` 中补齐 `single_plan.py` 对两个新增测试文件的选例映射，并提交本轮验收记录。
 
 真实正常 Activity 基线 `bc7f3da04ad2` 的 manifest 记录 `autotest_commit=884c5d330bdcc349be326fea588c8e98088266d7`。该设备执行发生在 `bb21860` 提交之前，运行时工作树包含当时的未提交专项代码。因此，下面的真实 UI 结果用于兼容性和现场证据复核，不能写成 `bb21860` 已经完成设备验收。`bb21860` 的设备级验收仍待一个新的干净运行。
 
