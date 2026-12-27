@@ -1,4 +1,5 @@
 import json
+from unittest.mock import patch
 import os
 from pathlib import Path
 import signal
@@ -141,12 +142,35 @@ class ProcessRecoveryTests(RecoveryCase):
         processes = [subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(4)]
         for process in processes:
             self.addCleanup(finish_process, process)
-        reports = []
+        records = []
         for process in processes:
-            output, error = process.communicate(timeout=20)
-            self.assertEqual(process.returncode, 0, output + error)
-            reports.append(json.loads(output))
+            try:
+                output, error = process.communicate(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                output, error = process.communicate(timeout=10)
+            records.append(dict(pid=process.pid, stdout=output.decode(), stderr=error.decode(),
+                                exit_code=process.returncode, reaped=process.poll() is not None))
+        write(self.root / 'children.json', records)
+        self.assertEqual([item['exit_code'] for item in records], [0] * 4, records)
+        reports = [json.loads(item['stdout']) for item in records]
         self.assertEqual(sorted(x['recovery_count'] for x in reports), [1, 2, 3, 4])
+
+    def test_transient_lock_creation_enoent_is_bounded(self):
+        self.complete()
+        original = os.open
+        attempts = []
+
+        def transient(path, flags, *args, **kwargs):
+            if path == '.recovery.lock':
+                attempts.append(path)
+                if len(attempts) == 1:
+                    raise FileNotFoundError(2, 'missing', path)
+            return original(path, flags, *args, **kwargs)
+
+        with patch('os.open', side_effect=transient):
+            self.assertEqual(self.recover()['status'], 'passed')
+        self.assertEqual(len(attempts), 2)
 
     def test_real_process_kill_at_each_stage_and_send_boundary(self):
         for boundary in (*STAGES, 'before-post', 'after-post', 'response-lost'):

@@ -408,7 +408,15 @@ def read_by_client_id(request, token: str, endpoint: str, report: dict, phase: s
     return "message_present_once"
 
 
-def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = None) -> dict:
+def check_recovery_owner(directory: Path, owner: dict | None) -> None:
+    path = directory / "recovery-owner.json"
+    if os.path.lexists(path) or owner is not None:
+        if not owner or owner.get("pid") != os.getpid() or json.loads(_private_text(path)) != owner:
+            raise SendError("recovery_owner_mismatch")
+
+
+def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = None,
+              phase_hook=None, owner=None) -> dict:
     if intent_path is None:
         raise SendError("intent_path_required")
     origin, run_id, conversation_id, sender_id = validate_fixture(fixture)
@@ -442,6 +450,8 @@ def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = 
                                      body=body, client_id=client_id)
     intent_path = intent_path.expanduser()
     canonical, recovery = message_history(fixture, intent_path, expected_intent, report)
+    if canonical is not None and not recovery:
+        check_recovery_owner(canonical.parent, owner)
     report["intent"] = "recovery_only" if recovery else str(intent_path)
     account = fixture["accounts"]["A"]
     try:
@@ -466,6 +476,9 @@ def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = 
         before = read_by_client_id(request, token, recovery_endpoint, report, "preflight")
         if canonical is None or fixture_lifecycle_directory(fixture) != canonical.parent:
             raise SendError("fixture_lifecycle_changed")
+        if before == "message_absent" and phase_hook is not None:
+            phase_hook("preflight_absent", report)
+        check_recovery_owner(canonical.parent, owner)
         marker = expected_intent
         if before != "message_absent":
             # A positive or ambiguous preflight must survive a later empty lookup.
@@ -494,6 +507,12 @@ def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = 
         if intent_path.resolve() != canonical:
             write_intent(intent_path, expected_intent)
         require_no_message_arrivals(canonical.parent)
+        if phase_hook is not None:
+            phase_hook("intent_published", report)
+            if fixture_lifecycle_directory(fixture) != canonical.parent:
+                raise SendError("fixture_lifecycle_changed")
+            require_no_message_arrivals(canonical.parent)
+        check_recovery_owner(canonical.parent, owner)
         report["send_attempts"] = 1
         try:
             status, response = request(origin, "POST", endpoint, token=token, payload={
@@ -517,6 +536,8 @@ def send_once(fixture: dict, request=api_request, *, intent_path: Path | None = 
                 report["message_id"] = response_message.get("message_id")
             else:
                 report["response_validation"] = "mismatch"
+        if phase_hook is not None:
+            phase_hook("post_result_observed", report)
         report["original_dispatch"] = dispatch_evidence(expected_intent, report)
         write_receipt(Path(report["dispatch_receipt"]), report["original_dispatch"])
 

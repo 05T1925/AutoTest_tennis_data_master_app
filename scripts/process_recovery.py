@@ -10,13 +10,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.artifact_index import (
-    STAGES, EvidenceError, canonical, check, digest, identity_for, load_manifest,
+    STAGES, EvidenceError, build_index, canonical, check, digest, identity_for, load_manifest,
     local_root, locked, match_identity, now, open_local, parse_json, read_local,
-    relative_path, scan_files, validate_index, write_exclusive,
+    recovery_history, relative_path, scan_files, validate_index, write_exclusive,
 )
 
-STATUSES = {'passed', 'failed', 'unknown', 'verified_pending_cleanup', 'cleanup_failed',
-            'evidence_incomplete', 'manual_review_required'}
 IDENTITY_KEYS = ('run_id', 'request_id', 'app_id', 'build_id', 'product_commit',
                  'device_ids', 'schema', 'fixture_id', 'business')
 
@@ -89,14 +87,17 @@ def append_event(root, event):
         return record
 
 
-def _stage_history(events, identity):
+def _stage_history(events, identity, *, early_cleanup=False):
     completed, active, starts = {}, None, []
     for event in events:
         _validate_event(event, identity)
         stage, attempt, status = event['stage'], event['stage_attempt'], event['status']
         if status == 'running':
             check(active is None, 'overlapping stage order')
-            if stage == 'cleanup' and stage in completed:
+            if (early_cleanup and stage == 'cleanup' and stage not in completed and attempt == 1
+                    and any(e['status'] != 'passed' for e in completed.values())):
+                starts = list(STAGES)
+            elif stage == 'cleanup' and stage in completed:
                 check(attempt == completed[stage]['stage_attempt'] + 1, 'cleanup attempt order mismatch')
             else:
                 check(len(starts) < len(STAGES) and stage == STAGES[len(starts)] and attempt == 1,
@@ -172,7 +173,7 @@ def _business_checks(root, index, report):
               'cleanup final business write count mismatch')
 
 
-def _evaluate(root, lookup_receipt, cleanup_observation, prior_observation_paths=()):
+def _evaluate(root, lookup_receipt, cleanup_observation, prior_observation_paths=(), previous=None):
     report = {'recovery_version': 1, 'status': 'evidence_incomplete', 'replay_allowed': False,
               'next_action': 'read_only_review', 'ui': 'unknown', 'business': 'unknown',
               'cleanup': 'unknown', 'evidence': 'incomplete', 'errors': [], 'missing': [],
@@ -191,6 +192,11 @@ def _evaluate(root, lookup_receipt, cleanup_observation, prior_observation_paths
     except (ValueError, OSError, TypeError, KeyError) as error:
         report.update(status='manual_review_required', errors=[str(error)])
         return report
+    message_run = manifest.get('flow_revision') == 'recovery-message-v1'
+    if message_run and previous:
+        observations = previous['observations']
+        lookup_receipt = lookup_receipt or observations.get('lookup', {}).get('path')
+        cleanup_observation = cleanup_observation or observations.get('cleanup', {}).get('path')
     extras = [*prior_observation_paths, *[ref for ref in (lookup_receipt, cleanup_observation) if ref]]
     try:
         files = scan_files(root)
@@ -200,7 +206,7 @@ def _evaluate(root, lookup_receipt, cleanup_observation, prior_observation_paths
         if journal['errors'] or journal['truncated']:
             report.update(status='manual_review_required', errors=journal['errors'])
             return report
-        completed, active = _stage_history(journal['events'], identity)
+        completed, active = _stage_history(journal['events'], identity, early_cleanup=message_run)
         original_failed = (any(event['status'] == 'failed' for event in journal['events'])
                            or manifest.get('status') in {'failed', 'inconclusive'} or bool(manifest.get('failure')))
         original_unknown = (any(event['status'] == 'unknown' for event in journal['events'])
@@ -213,9 +219,13 @@ def _evaluate(root, lookup_receipt, cleanup_observation, prior_observation_paths
             check(intent.get('outcome') == 'unknown' and intent.get('stage') == 'a-send', 'invalid pre-write intent')
             report['observations']['intent'] = {**source, 'result': intent}
         try:
-            index = validate_index(root, extra_files=extras)
-            report['evidence'] = 'passed'
-            report['index_sha256'] = digest(read_local(root, 'artifact-index.json'))
+            if message_run and 'artifact-index.json' not in files:
+                index = build_index(root, extra_files=extras)
+                report['missing'].append('unsealed artifact index')
+            else:
+                index = validate_index(root, extra_files=extras)
+                report['evidence'] = 'passed'
+                report['index_sha256'] = digest(read_local(root, 'artifact-index.json'))
             indexed = {entry['path']: entry['sha256'] for entry in index['files']}
             for event in journal['events']:
                 for artifact in event['artifacts']:
@@ -226,7 +236,11 @@ def _evaluate(root, lookup_receipt, cleanup_observation, prior_observation_paths
                     check(len(stage_receipts) == 1 and {'path': stage_receipts[0]['path'],
                           'sha256': stage_receipts[0]['sha256']} in event['artifacts'],
                           'completed stage lacks its original receipt digest: ' + event['stage'])
-            _business_checks(root, index, report)
+            if message_run:
+                from scripts.recovery_message_evidence import check_message
+                check_message(root, index, report, completed, manifest)
+            else:
+                _business_checks(root, index, report)
             if report['missing']:
                 report['evidence'] = 'incomplete'
         except FileNotFoundError as error:
@@ -237,6 +251,7 @@ def _evaluate(root, lookup_receipt, cleanup_observation, prior_observation_paths
         lookup_found = None
         if lookup_receipt:
             lookup, source = _observation(root, lookup_receipt, identity, 'read-only lookup')
+            report['observations']['lookup'] = {**source, 'result': lookup}
             check(lookup.get('read_only') is True, 'lookup must attest a bounded read-only query')
             if lookup.get('lookup_status') != 'unavailable':
                 check(type(lookup.get('found')) is bool and type(lookup.get('count')) is int,
@@ -249,27 +264,41 @@ def _evaluate(root, lookup_receipt, cleanup_observation, prior_observation_paths
                           and lookup['deleted_at'] is None, 'lookup business result mismatch')
                     check(not report.get('message_id') or report['message_id'] == lookup['message_id'],
                           'lookup message ID disagrees with original')
-                    report.update(business='passed', message_id=lookup['message_id'])
+                    report['message_id'] = lookup['message_id']
+                    if message_run:
+                        report['api_lookup'] = 'found'
+                    if report['business'] != 'failed':
+                        report['business'] = 'passed'
                 else:
                     check(report['business'] != 'passed', 'read-only lookup contradicts original verifier')
-            report['observations']['lookup'] = {**source, 'result': lookup}
         if cleanup_observation:
             cleanup, source = _observation(root, cleanup_observation, identity, 'cleanup observation')
             check(cleanup.get('stage') == 'cleanup', 'wrong cleanup observation stage')
-            report['cleanup'] = 'passed' if _cleanup(cleanup) else 'failed'
+            cleanup_ok = _cleanup(cleanup)
+            if message_run:
+                from scripts.recovery_message_evidence import cleanup_matches
+                cleanup_ok = cleanup.get('status') == 'passed' and cleanup_matches(
+                    cleanup, identity, report.get('write_count', cleanup.get('write_count')))
+            report['cleanup'] = 'passed' if cleanup_ok else 'failed'
             report['cleanup_details'] = cleanup
             report['observations']['cleanup'] = {**source, 'result': cleanup}
-            check(type(cleanup.get('write_count')) is int and cleanup['write_count'] == 1,
+            valid_counts = {1}
+            if message_run and not report.get('message_id') and completed.get('a-send', {}).get('status') != 'passed':
+                valid_counts.add(0)
+            check(type(cleanup.get('write_count')) is int and cleanup['write_count'] in valid_counts,
                   'cleanup observation duplicate business writes')
         if report['status'] == 'failed':
             return report
-        if original_failed:
-            report['status'] = 'cleanup_failed' if completed.get('cleanup', {}).get('status') == 'failed' else 'failed'
+        if message_run and (report.get('lookup_absent') or lookup_found is False):
+            report['status'] = 'manual_review_required'
+        elif original_failed:
+            cleanup_failed = completed.get('cleanup', {}).get('status') == 'failed'
+            report['status'] = 'cleanup_failed' if cleanup_failed else 'failed'
         elif send_uncertain:
             report['status'] = 'manual_review_required' if lookup_found is False else 'unknown'
         elif report['cleanup'] == 'failed':
             report['status'] = 'cleanup_failed'
-        elif report['business'] == report['ui'] == 'passed':
+        elif report['business'] == report['ui'] == 'passed' and report.get('business_verifier', 'passed') == 'passed':
             if set(completed) == set(STAGES) and not active and not report['missing'] and not report['temporary_files']:
                 report['status'] = 'passed' if report['cleanup'] == 'passed' else 'verified_pending_cleanup'
             elif report['temporary_files']:
@@ -285,7 +314,37 @@ def _evaluate(root, lookup_receipt, cleanup_observation, prior_observation_paths
         return report
 
 
-def recover(root, *, lookup_receipt=None, cleanup_observation=None):
+def _check_history(previous, report):
+    for receipt in previous:
+        if receipt.get('identity') and report.get('identity'):
+            match_identity(receipt['identity'], report['identity'], 'prior recovery receipt')
+            if (receipt.get('message_id') and report.get('message_id')
+                    and receipt['message_id'] != report['message_id']):
+                report.update(status='failed', evidence='failed')
+                report['errors'].append('message ID changed between recoveries')
+    # Keep a prior unknown or failure visible even when new observations become available.
+    if report['status'] == 'passed' and any(p['status'] in {'unknown', 'failed', 'cleanup_failed', 'manual_review_required'}
+                                          for p in previous):
+        report['status'] = 'manual_review_required'
+        report['errors'].append('prior recovery was incomplete or uncertain, review immutable history')
+
+
+def inspect_recovery(root):
+    """Verify an archived snapshot without adding a receipt or creating lock files."""
+    root = local_root(root)
+    previous, paths = recovery_history(root)
+    report = _evaluate(root, None, None, paths, previous[-1] if previous else None)
+    if previous:
+        last = previous[-1]
+        match_identity(last.get('identity'), report.get('identity'), 'archived recovery')
+        check(last.get('manifest_sha256') == report.get('manifest_sha256')
+              and last.get('original_events') == report.get('original_events'), 'original snapshot changed')
+    _check_history(previous, report)
+    report['recovery_count'] = len(previous)
+    return report
+
+
+def recover(root, *, lookup_receipt=None, cleanup_observation=None, lookup=None):
     """Append one immutable report under a process lock. Inputs are only read."""
     root = local_root(root)
     with locked(root, '.recovery.lock'), locked(root, '.journal.lock'):
@@ -293,30 +352,16 @@ def recover(root, *, lookup_receipt=None, cleanup_observation=None):
         if not directory.exists():
             directory.mkdir(mode=0o700)
         local_root(directory)
-        previous = []
-        prior_observation_paths = set()
-        for path in sorted(directory.iterdir()):
-            check(path.name.endswith('.json') and path.stem.isdigit(), 'incomplete recovery publication requires manual review')
-            receipt = parse_json(read_local(root, '.recovery/' + path.name))
-            check(path.name == f'{len(previous) + 1:06d}.json'
-                  and receipt.get('recovery_count') == len(previous) + 1, 'recovery receipt sequence mismatch')
-            check(receipt.get('previous_receipt_sha256') == (digest(canonical(previous[-1])) if previous else None)
-                  and receipt.get('replay_allowed') is False and receipt.get('status') in STATUSES,
-                  'recovery receipt chain mismatch')
-            for key, source in receipt.get('observations', {}).items():
-                check(digest(read_local(root, source['path'])) == source['sha256'],
-                      'prior recovery observation changed: ' + source['path'])
-                prior_observation_paths.add(source['path'])
-            previous.append(receipt)
-        report = _evaluate(root, lookup_receipt, cleanup_observation, prior_observation_paths)
-        for receipt in previous:
-            if receipt.get('identity') and report.get('identity'):
-                match_identity(receipt['identity'], report['identity'], 'prior recovery receipt')
-        # Keep a prior unknown or failure visible even when new observations become available.
-        if report['status'] == 'passed' and any(p['status'] in {'unknown', 'failed', 'cleanup_failed', 'manual_review_required'}
-                                              for p in previous):
-            report['status'] = 'manual_review_required'
-            report['errors'].append('prior recovery was incomplete or uncertain, review immutable history')
+        previous, prior_observation_paths = recovery_history(root)
+        if lookup is not None:
+            check(lookup_receipt is None, 'ambiguous lookup')
+            identity = identity_for(load_manifest(root)[1])
+            match_identity(lookup.get('identity'), identity, 'lookup')
+            lookup_receipt = f'lookup-{len(previous) + 1:06d}.json'
+            write_exclusive(root, lookup_receipt, lookup)
+        report = _evaluate(root, lookup_receipt, cleanup_observation, prior_observation_paths,
+                           previous[-1] if previous else None)
+        _check_history(previous, report)
         report.update(recovery_count=len(previous) + 1, recovered_at=now(), pid=os.getpid(),
                       previous_receipt_sha256=digest(canonical(previous[-1])) if previous else None)
         report['exit_code'] = 0 if report['status'] == 'passed' else 1

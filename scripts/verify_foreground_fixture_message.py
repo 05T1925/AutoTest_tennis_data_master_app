@@ -56,7 +56,7 @@ def classify_rows(fixture: dict, members: list[str], rows: list[tuple], *, expec
     }
 
 
-def verify(fixture_path: Path, *, expected_message_id: str | None = None) -> dict:
+def verify(fixture_path: Path, *, expected_message_id: str | None = None, on_read=None) -> dict:
     fixture = read_fixture(fixture_path)
     dsn, database = local_database()
     if fixture.get("database") != database:
@@ -70,6 +70,8 @@ def verify(fixture_path: Path, *, expected_message_id: str | None = None) -> dic
         members = [row[0] for row in connection.execute(sql.SQL(
             "SELECT user_id FROM {} WHERE conversation_id = %s AND status = 'active' AND deleted_at IS NULL"
         ).format(sql.Identifier(schema, "chat_conversation_members")), (conversation_id,)).fetchall()]
+        if on_read is not None:
+            on_read()
         # Include soft-deleted rows so a second write cannot hide behind a deletion.
         rows = connection.execute(sql.SQL(
             "SELECT message_id, client_message_id, sender_user_id, conversation_id, message_type, status, text_content, deleted_at "
