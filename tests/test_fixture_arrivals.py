@@ -113,3 +113,13 @@ class ActivityFixtureArrivalTest(unittest.IsolatedAsyncioTestCase):
                       {"type": "websocket", "method": "POST", "path": "/api/v1/tennis-activities"}):
             await self.observed(scope, None, None)
         self.assertFalse(self.path.exists())
+
+    async def test_auth_events_are_separate_and_exclude_private_inputs(self):
+        for path in ('phone-login', 'logout', 'refresh', 'other'):
+            await self.observed({'type': 'http', 'method': 'POST', 'path': '/api/v1/auth/' + path,
+                                 'headers': [(b'authorization', b'private')]}, None, AsyncMock())
+        self.assertFalse(self.path.exists())
+        events = self.path.with_name('auth-arrivals.jsonl').read_text().splitlines()
+        self.assertEqual([json.loads(line) for line in events], [
+            {'run_id': 'abc123def456', 'stage': 'auth_arrival', 'operation': op}
+            for op in ('phone-login', 'logout', 'refresh')])

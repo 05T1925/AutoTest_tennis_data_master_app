@@ -1,0 +1,13 @@
+appId: host.exp.Exponent
+name: Return from guest Profile to Activity start
+---
+- assertVisible: '^登录后使用我的页$'
+- assertVisible: '^登录 / 注册$'
+- assertNotVisible: '^(Bottom Sheet|Developer Menu|取消|编辑资料)$'
+- tapOn:
+    text: '^首页, tab, 1 of 5$'
+    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible: '^推荐$'
+    timeout: 15000
+- assertVisible: '^打开创建菜单$'

@@ -54,7 +54,7 @@ FEATURES = {
                     "app/app/(tabs)/profile.tsx", "app/app/create-activity.tsx",
                     "tests/test_activity_recovery_adapter.py", "tests/test_activity_recovery_supervisor.py",
                     "tests/test_activity_recovery_timeout.py", "tests/test_fixture_arrivals.py",
-                    "tests/test_activity_delete.py"],
+                    "tests/test_activity_delete.py", "scripts/activity_guest.py", "tests/test_activity_guest.py"],
         "scope": "ios",
         "preconditions": ["same-run save receipt, owner and activity ID", "我的 → internal 训练 tab, reject bottom tab"],
         "expected": "One unique row and matching dialog. Detail 404, list count zero and same ID soft-deleted.",

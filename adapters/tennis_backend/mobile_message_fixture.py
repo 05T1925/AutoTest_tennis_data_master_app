@@ -127,9 +127,18 @@ def observe_activity_requests(app, directory, run_id):
     """Record Activity arrival before dispatch and response metadata after it."""
     path = directory / "activity-arrivals.jsonl"
     started = False
+    auth_path = directory / "auth-arrivals.jsonl"
+    auth_started = False
 
     async def observed(scope, receive, send):
-        nonlocal started
+        nonlocal started, auth_started
+        if scope.get("type") == "http" and scope.get("method") == "POST":
+            auth = re.fullmatch(r"/api/v1/auth/(phone-login|logout|refresh)", scope.get("path", ""))
+            if auth:
+                if not auth_started:
+                    os.close(os.open(auth_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600))
+                    auth_started = True
+                record_fixture_event(auth_path, run_id, "auth_arrival", operation=auth.group(1))
         match = _ACTIVITY_PATH.fullmatch(scope.get("path", ""))
         method = scope.get("method")
         if scope.get("type") != "http" or method not in {"POST", "DELETE"} or not match:

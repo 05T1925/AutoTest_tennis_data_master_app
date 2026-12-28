@@ -1,21 +1,8 @@
 appId: host.exp.Exponent
 name: Expo Go Activity prepare private practice
 ---
-- runFlow:
-    when:
-      visible: '^(在“Expo Go”中打开？|Open in [“\"]Expo Go[”\"]\?)$'
-    commands:
-      - tapOn: '^(打开|Open)$'
-- runFlow:
-    when:
-      visible: '^Continue$'
-    commands:
-      - tapOn: '^Continue$'
-- runFlow:
-    when:
-      visible: '^Bottom Sheet$'
-    commands:
-      - tapOn: '^(关闭|Close)$'
+- assertNotVisible: '^(Bottom Sheet|Developer Menu|Continue|取消)$'
+- assertVisible: '^推荐$'
 - extendedWaitUntil:
     visible: '^(打开创建菜单|先选择这次记录的类型)$'
     timeout: 30000
@@ -46,13 +33,16 @@ name: Expo Go Activity prepare private practice
 - extendedWaitUntil:
     visible: '^登录网球账户$'
     timeout: 10000
+- assertVisible: '^API http://127[.]0[.]0[.]1:${MAESTRO_API_PORT}$'
 - tapOn: '^请输入手机号$'
 - inputText: '${MAESTRO_FIXTURE_PHONE}'
 - tapOn:
     id: '^login-verification-code$'
 - inputText: '${MAESTRO_FIXTURE_CODE}'
 - tapOn: '^登录网球账户$'
-- tapOn: '^登录 / 注册$'
+- tapOn:
+    text: '^登录 / 注册$'
+    retryTapIfNoChange: false
 - extendedWaitUntil:
     visible:
       id: '^activity[.]title-input$'
