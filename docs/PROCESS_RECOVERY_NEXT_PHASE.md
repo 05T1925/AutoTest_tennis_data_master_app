@@ -1,4 +1,6 @@
-# 下一阶段执行提示语
+# 历史交接 · 消息 runner 接入
+
+该项已有 [消息实测](RECOVERY_MESSAGE_ACCEPTANCE.md)。下文仅保留原始范围，当前执行请读 [任务 D](../NEXT_PHASE_EXECUTION_PROMPT.md)。
 
 继续推进 AutoTest 的跨进程恢复与证据核验，使用 codex/process-recovery-evidence-gate 独立 worktree。先读取 AGENTS.md、PROCESS_RECOVERY_AND_EVIDENCE.md 和 PROCESS_RECOVERY_ACCEPTANCE.md，并以现场 Git 状态和私有原始收据为准。
 

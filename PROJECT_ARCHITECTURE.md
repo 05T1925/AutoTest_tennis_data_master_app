@@ -1,8 +1,45 @@
-# 网球数据系统项目架构图谱
+# 网球数据系统与 AutoTest 架构图谱
 
-本图谱面向后续功能开发、自动化测试和跨模块变更评审。依据目标仓库当前目录、入口代码、模块 README、API 契约和产品规格整理。它描述代码边界与数据流，不取代代码或各模块的专项文档。
+[AutoTest](https://github.com/05T1925/AutoTest_tennis_data_master_app) 维护设备执行与证据核验。[网球产品](https://github.com/annanliannan/tennis_data_master_app) 提供 App、业务服务、认证、数据模型和隔离数据库工具。下图以产品 `206b5e9` 上的私有练习为例，说明各层怎样确认同一个业务对象。产品模块与跨端集成见后续章节。
 
-目标产品仓库为 https://github.com/annanliannan/tennis_data_master_app 。自动化测试开发主仓库为 https://github.com/05T1925/AutoTest_tennis_data_master_app 。
+## AutoTest 执行与恢复
+
+~~~mermaid
+flowchart TD
+    Plan["single_plan · 选例与环境快照"] -.-> Guest["activity_guest · 游客核验"]
+    Guest -->|独立收据，启动前比对| Runner["固定 Maestro · Expo Go 单设备阶段"]
+    Runner -->|UI 写操作| API["产品 API · 隔离 fixture"]
+    API --> DB[(PostgreSQL 专用 schema)]
+    API --> Journal["认证、Activity 与消息到达日志"]
+    Runner --> Archive["RunRecorder · manifest 和原始阶段证据"]
+    Runner -->|正常完成| Verify["原始业务核验"]
+    Runner -->|确认成功后停住| Parent["supervisor · 核对屏障并终止 worker"]
+    Parent --> Lookup["独立恢复 · GET 与只读事务"]
+    Verify --> Archive
+    Lookup --> Review["Activity 恢复判定"]
+    Archive --> Review
+    Journal --> Review
+    Cleanup["独立清理回读"] --> Review
+~~~
+
+### 每一层确认什么
+
+| 边界 | 入口与持久化事实 |
+| --- | --- |
+| 选例 | `single_plan.py` 将变更映射到场景。`doctor` 读取工具与设备快照，`plan` 返回 `execution=not_run`。实际运行另有收据。 |
+| 游客与设备 | `device_lock.py` 按平台和设备跨工作树互斥。`activity_guest.py` 在锁内核对两次 Profile、一次首页及 Metro 身份，输出独立 `guest.json`。当前由调用方在启动业务前核对交接。 |
+| 阶段 | `run_ios_expo_go_fixture_flow.py` 逐阶段持锁。`run_single_experiment.py` 在动作前写 `attempt-start.json`，结束后归集 receipt、JUnit、页面树和截图。`run_id` 对应 fixture，`request_id` 对应本场请求，`attempt_id` 对应一次阶段尝试。 |
+| 业务 | 保存与删除各有不可覆盖的意图。`save-binding.json` 关联保存意图摘要与数据库读到的 Activity ID。删除前在“我的”内部训练列表核对 owner、标题、行内按钮和弹窗。底部训练页在该版本读取 mock 数据。 |
+| 到达与状态 | fixture 分开记录认证、消息和 Activity 请求。请求到达、服务端生成响应、客户端看到结果是三个观察点。API 查询目标详情与列表，数据库按唯一行、owner、ID、软删除时间和关联视频数核验。 |
+| 中断 | `activity_recovery_supervisor.py` 只在确认 JUnit、请求、阶段、设备与进程归属匹配时注入 `SIGKILL`。父进程通过管道取得已有会话，恢复期间仅做 GET 和只读事务。它独立确认 fixture 停止、设备锁释放、schema 和临时目录消失。 |
+
+### 归档入口与结果含义
+
+- **Activity** 使用 `activity_recovery_adapter.py inspect` 读取原件。`recover` 追加 `.activity-recovery/NNNNNN.json`，核对前序收据摘要。正常场由 `run_single_experiment.py finalize` 归集。中断场保留原始 `started` 和 verifier 缺口，恢复结果与原始状态各自保存。[Activity 验收](docs/ACTIVITY_RECOVERY_ACCEPTANCE.md)
+- **单端前台消息** 使用 `run_recovery_message.py` 和 `recovery_contract v1` 的七阶段日志、artifact index 与 `.recovery/`。A 经 API 发送，B 经 UI 接收。恢复按原 client message ID 查询，核对 B 的历史与唯一消息行。[消息恢复](docs/RECOVERY_MESSAGE_ACCEPTANCE.md)
+- **独立原生双设备消息** 使用构建身份检查、双设备 runner 与 `finalize_run.py`。Expo Go 宿主身份只适用于 Expo Go 实验。[构建交接](docs/PRODUCT_BUILD_HANDOFF.md)
+
+任务 C 的正常场 `9440cb45e5ba` 为 `passed`。中断场 `b9081acdc725` 的确认 JUnit 成功，但原始删除阶段未结束，故 `ui=unknown`、`status=evidence_incomplete`。独立业务和清理均通过且恢复写入为 0。复检时同时核对场景预期与原始状态。[运行说明](README.md)
 
 ## 1. 系统全貌
 
@@ -160,7 +197,7 @@ shared/ 不是新的业务后端，也不是可以自由复制类型的占位目
 
 AutoTest README 提供当前运行命令。产品路径由 --app-repo 显式传入，Expo 配置和后端业务模块从该路径加载，flow 与产物分别位于 AutoTest 的 maestro/ 和 artifacts/。产品配置仍有两处入口，App 读取 TENNIS_APP_NETWORK_CONFIG，后端读取产品 config/network.json，运行前核对两者 API origin 一致。
 
-产品提供已确认 package、原生构建和必要的 testID。当前定位约定为 login-verification-code 与 player-messages-tab。AutoTest 不复制业务服务、认证实现或数据库 schema。现有产品分支是兼容基线，后续测试迭代沿用 AutoTest main 追加 commit；独立功能、并行或隔离评审时才创建工作分支。
+产品 `206b5e9` 提供 `login-verification-code`、`player-messages-tab`、`activity.title-input`、`activity.save` 和 `profile.activity.delete`。Profile 功能菜单的“设置”在两份 iOS 树中与父级聚合，仍需独立可访问性验收。详见 [定位审查](docs/ACCESSIBILITY_AUDIT.md)。
 
 ## 8. 开发变更检查清单
 
@@ -174,7 +211,7 @@ AutoTest README 提供当前运行命令。产品路径由 --app-repo 显式传�
 
 ## 9. 当前架构事实与待确认项
 
-- 当前默认 App SDK 为 Expo 54 / React Native 0.81.5，Node 推荐 22 或 24 LTS。
+- 当前默认 App SDK 为 Expo 54 / React Native 0.81.5，Node 推荐 22 或 24 LTS。任务 C 的 Metro 访问地址是回环地址，实际监听为通配地址。服务归属需结合监听套接字、PID 和项目根复核。
 - App app.json 当前未见 Android package / iOS bundle identifier，App config 也未补充。构建设备测试前需查可信发布设置。
 - Web 新版使用 React/TypeScript/Vite 和 Playwright；它不是 App 原生页面的验证替代。
 - PostgreSQL 是运行数据库唯一选择；backend 与 CV 持久层共用 PostgreSQL 实例，但各自有 schema/repository 边界。

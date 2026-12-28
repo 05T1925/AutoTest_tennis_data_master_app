@@ -89,6 +89,6 @@ python tests/recovery_message/run_suite.py artifacts/recovery-message/new-1 --co
 - `kcli kdev repo view 670833` 确认 `merchant/tools/verun`，输出在 `artifacts/recovery-message/research-verun-repo-view.txt`。本机 Verun skill 读取路径是 `/Users/lwt/Desktop/merchant-workspace/packages/live/skills/verun`，本机 `kwai-mobile-mirror`、`merchant-ai`、`ios-client`、`android-client` 均只读检查。
 - `kcli kdev search --project 142442 --query '前置'` 因查询词不足 3 个字符退出 1，已标为访问限制，没有推断正文。
 
-## 下一阶段提示语
+## 相关验收
 
-继续使用全新 fixture/run_id，优先补 Activity recovery adapter 的真实列表回看与安全删除。先复用同 run 的保存 receipt、owner、Activity ID 和只读 verifier，确认设备、bundle、页面和 stable testID 唯一绑定后再操作。删除前保存当前 hierarchy、截图、确认弹窗和 delete intent，删除后用 API 详情 404、列表计数 0、独立只读数据库 `deleted_at` 和 schema/临时目录清理收据闭环。若目标不唯一、设备断连或写入结果未知，停止写操作并只读恢复。随后为 Verun 式变更选例补齐 feature map、doctor、plan、原始失败归因和证据完整度，继续区分固定 Maestro CLI、脚本 Agent CLI、Agent MCP、API probe 与替身测试。
+单端前台消息的正常场与中断场见 [消息验收](RECOVERY_MESSAGE_ACCEPTANCE.md)。Activity 另用两次写入的独立恢复协议，已完成 [配对验收](ACTIVITY_RECOVERY_ACCEPTANCE.md)。后续执行范围以 [仓库提示语](../NEXT_PHASE_EXECUTION_PROMPT.md) 为准。

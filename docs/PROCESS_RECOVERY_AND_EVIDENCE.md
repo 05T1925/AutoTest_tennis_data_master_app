@@ -4,7 +4,9 @@
 
 实现位于 scripts/process_recovery.py 和 scripts/artifact_index.py，使用现有 run_manifest 的版本、身份校验、JUnit 校验和 manifest 写入表示。运行环境为提供 flock、O_NOFOLLOW 和目录 fsync 的同机 POSIX 文件系统。
 
-当前 recovery_contract v1 覆盖单 UI 设备、一次消息写入的显式证据协议。本轮执行证据来自离线文件服务替身和真实 Python 子进程。既有 Activity、消息和视频执行器保持各自的正常入口。接入真实执行器需要由其产出此协议中的原始身份、阶段边界和收据。
+`recovery_contract v1` 覆盖单 UI 设备、一次消息写入。初版用离线业务替身和真实 Python 子进程验证。随后 `run_recovery_message.py` 已接入隔离 API、PostgreSQL 与 B 前台 Simulator，完成正常对照和接收后中断。[消息实测](RECOVERY_MESSAGE_ACCEPTANCE.md)
+
+Activity 的保存、删除是两次不同的写入，使用独立的 `activity_recovery_adapter.py` 和 `.activity-recovery/`。复核 Activity 时用该入口的 `inspect`，见 [任务 C 记录](ACTIVITY_RECOVERY_ACCEPTANCE.md)。下文描述消息协议。
 
 恢复入口读取原 manifest、journal、index 和只读观察收据，追加 .recovery/NNNNNN.json。它使用独立文件锁串行化恢复，同时持有 journal 锁获得一致快照。旧文件、旧状态及每次恢复结果都保存在原处。
 

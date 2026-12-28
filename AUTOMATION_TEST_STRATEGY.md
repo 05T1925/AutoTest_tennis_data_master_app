@@ -1,15 +1,13 @@
 # 网球数据系统 App 自动化测试调研与路线图
 
 本方案基于项目代码、产品文档、现有测试和公开工具资料，面向 Expo React Native App 的功能操作和前后端闭环。按需求，不验证网球分析指标或 CV 算法输出的数值准确性。分析相关检查只覆盖上传、任务状态、结果页导航和失败恢复。
-项目目录职责、数据流和各测试资产归属见同仓库的 PROJECT_ARCHITECTURE.md。
-AutoTest 为测试开发主仓库，当前可运行入口见 README.md，AI 设备操作方案见 docs/AI_TESTING_APPROACH.md。flow、编排和夹具适配器均在本仓库迭代，产品 checkout 通过 --app-repo 接入。
-首阶段 Maestro 游客 smoke 的执行提示语见 EXECUTION_PROMPT.md。当前设备与双账号消息里程碑的执行提示语见 NEXT_PHASE_EXECUTION_PROMPT.md。
+AutoTest 维护 flow、编排和夹具适配器。按 [README](README.md) 选择入口，按 [架构图谱](PROJECT_ARCHITECTURE.md) 追踪业务对象和证据。[AI 执行方案](docs/AI_TESTING_APPROACH.md) 说明不同操作方式的验收条件。
 
 ## 1. 调研结论
 
 App 使用 Expo SDK 54、React Native 0.81、Expo Router 和 TypeScript。当前页面覆盖球员首页、训练入口、动态发布、球友搜索、私信、个人资料、活动与视频、球员课程，以及教练工作台、学员、课程、课程体系、日程和教学笔记。后端是 FastAPI 与 PostgreSQL，消息包括 REST 同步、历史、reconcile 和前台 WebSocket 唤醒。
 
-现有测试包括 App Node/TypeScript 逻辑与导航检查、静态契约检查、Expo Web 流程、Web 分析工作台 Playwright，以及后端 API、隔离 PostgreSQL schema、迁移、媒体和权限测试。已增加根目录 Maestro 游客 smoke 与本地双账号消息 fixture，但尚无 Android 模拟器执行证据；Detox/Appium 配置和仓库级 GitHub Actions workflow 也未发现。现有结果仍无法证明真实 Android/iOS 页面操作、系统权限弹窗和原生媒体选择行为可用。
+现有测试包括 App Node/TypeScript 逻辑与导航检查、静态契约检查、Expo Web 流程、Web 分析工作台 Playwright，以及后端 API、隔离 PostgreSQL schema、迁移、媒体和权限测试。本仓库已用固定 Maestro CLI 验证 iOS Expo Go 页面操作，并用隔离 PostgreSQL 独立核验私有练习和前台消息。Android UI、原生双端消息与系统媒体选择仍待实测。
 
 建议保留现有测试分层，以 Maestro 添加黑盒移动端流程，以只读 API 查询独立核验重要写操作。AI 可协助提出场景、生成 YAML 草稿、分析失败证据和发现覆盖差距。执行结果必须由可重复的 UI 与 API 条件判定。
 
@@ -46,7 +44,7 @@ App 使用 Expo SDK 54、React Native 0.81、Expo Router 和 TypeScript。当前
 | Appium | 多平台与驱动生态 | 设备/平台矩阵很广或团队已有 Appium 能力时再评估 |
 | EAS Workflows/Maestro Cloud | 构建和云设备执行 | 本地稳定后，按并发、设备覆盖、费用和维护成本评估 |
 
-Maestro 通过平台可访问性树操作控件。项目已有部分 accessibilityLabel，可继续补充语义稳定的 testID，优先覆盖登录输入、联系人行、发送消息、发布动态、保存活动、课程行。testID 表达控件用途，不包含用户姓名、动态文案或数据库 ID。面向用户的状态仍用可访问标签断言。
+Maestro 通过平台可访问性树操作控件。项目已有部分 accessibilityLabel，可继续补充语义稳定的 testID，优先覆盖登录输入、联系人行、发送消息、发布动态、课程行。testID 表达控件用途，不包含用户姓名、动态文案或数据库 ID。面向用户的状态仍用可访问标签断言。
 
 EAS Maestro 示例的构建 profile 需要 Android APK 或 iOS Simulator App，并在 Maestro flow 声明 appId。当前 app/app.json 没有声明 android.package 或 ios.bundleIdentifier，app/app.config.ts 也没有补充它们。Android Emulator 本地准备可先进行，但原生构建和 EAS flow 需先查找现有发布/签名配置并确认稳定 ID。若整个代码与发布记录都没有可信 ID，必须明确报告并取得产品方决定，不能猜一个值。EAS Workflows 触发 GitHub PR 还要求 Expo 项目关联 GitHub 仓库。远端关联、创建 Expo 项目或云构建接入不属于本地 Maestro 文件配置本身。
 
@@ -121,31 +119,11 @@ AI 不单独判定通过/失败，也不在共享服务器上自行探索并执�
 
 ## 9. 实施路线
 
-### A. 基线
+1. **已验证**　私有练习与单端前台消息都有正常场和进程中断场。正常场要求原始 verifier、设备断言与清理完整。中断场同时检查预期故障点、原始缺口、恢复后业务状态和零重放。[iOS 验收](docs/IOS_VALIDATION.md)
+2. **当前任务**　把 Expo Go 启动、Metro 监听身份、游客核验与启动业务前的新鲜页面检查连起来。用专用模拟器验证到游客首页并完成交接检查。[任务 D](NEXT_PHASE_EXECUTION_PROMPT.md)
+3. **其他覆盖缺口**　同设备换号依赖可独立操作的设置入口，双端消息依赖可信构建与两台隔离设备，视频发布依赖受控素材和上传状态核验。按产品条件分别排期。[业务清单](docs/P0_BUSINESS_CLOSURES.md)
 
-1. 固定 Node/依赖环境，验证 SDK 54 development build 和独立测试 backend 可用。
-2. 固定 Maestro CLI 版本，在 Android 模拟器跑通启动、登录和页面断言。
-3. 为登录、创建、消息、Feed、活动和课程关键控件补充稳定无障碍标签/testID。
-4. 建立 fixture 初始化/清理约定和媒体样本。
-5. 将现有 App Node、TypeScript 和后端测试命令纳入 CI job。
-
-### B. P0 闭环
-
-完成会话恢复、双端消息、Post 发布、活动/视频上传和私有数据隔离。本地连续运行以识别不稳定定位，再接入 CI。
-
-### C. 功能扩展
-
-添加关系、通知、消息异常、球员课程、教练学员、课程日程、标签与笔记流程。固定 fixture 覆盖分页、空态、错误、重试和权限边界。
-
-### D. 真机和发布质量
-
-加入 iOS Simulator 和发布前真机矩阵，覆盖权限、弱网、后台恢复、键盘、媒体方向。按维护成本评估 EAS Workflows、Maestro Cloud 或设备云。Expo 的 EAS Maestro 示例使用 e2e-test build profile 生成 APK/Simulator App，再由 .eas/workflows/*.yml 中的 Maestro job 执行 .maestro/*.yml。PR 自动触发需将 GitHub 仓库链接到 Expo 项目。只有本地流程稳定且 Expo 项目/平台 ID 已确认后，再接入云执行。
-
-### 下一阶段执行入口
-
-产品 b6b157f 中的 flow、两个运行器和测试 fixture 入口已迁入 AutoTest，以本仓库为后续维护入口。本地 PostgreSQL/API 验证来自产品阶段，iOS Expo Go 游客流程已实际覆盖关注、登录、消息、我的和创建菜单，原生 iOS/Android 构建及双端 UI 尚未执行。下一阶段先完成 Agent + Maestro MCP 探索 PoC，再复核跨仓 fixture 与可信构建，执行前台消息和后台恢复。执行细节见 NEXT_PHASE_EXECUTION_PROMPT.md。
-
-## 10. 首轮交付验收
+## 10. 产品级验收目标（含待完成项）
 
 - 同一 Android development build 能由本机和 CI 使用同样配置构建。
 - Maestro 可从清洁状态执行登录，失败时保留截图/日志。
@@ -166,4 +144,4 @@ AI 不单独判定通过/失败，也不在共享服务器上自行探索并执�
 
 ## 调研限制
 
-依据为可读取的 GitHub 代码与文档、测试计划/报告和公开工具文档。没有登录测试服务器、运行 iOS/Android 模拟器或使用测试账号。因此，设备构建耗时、服务器可达性、原生权限弹窗与双端消息流程需要在阶段 A 验证。
+早期调研基于产品代码、测试报告和公开资料。后续仅将运行环境、版本和业务对象均可追溯的实验列入实测范围。公司与开源案例的适用条件见 [调研记录](docs/RESEARCH_AND_NEXT_PHASE.md)。

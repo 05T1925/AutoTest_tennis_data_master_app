@@ -1,31 +1,38 @@
-# 网球 App AI 自动化测试
+# 网球 App 自动化测试 · AutoTest
 
-本仓库是测试开发和迭代入口，维护 Maestro flow、设备编排、测试夹具适配器、调研与执行提示语。通过显式 --app-repo 路径连接产品 checkout。
+AutoTest 用固定 Maestro 流程操作网球 App，通过产品 HTTP API 与独立的 PostgreSQL 只读查询验证业务结果。最适合从两个问题入手：私有练习删除后，列表与数据库是否一致？前台聊天收到消息后，进程突然退出会不会导致重复发送？
 
-## 结构与当前状态
+## 已验证的能力
 
-| 路径 | 用途 |
-| --- | --- |
-| maestro/ | Android 与 iOS 游客入口、共享双账号消息阶段 |
-| scripts/ | 游客 smoke 和双设备消息运行器 |
-| adapters/tennis_backend/ | 开发模式夹具、只读核验与跨仓 API 探针，导入产品 API 和 PostgreSQL helper |
-| tests/ | 使用合成输入与 subprocess 替身的运行器回归检查 |
-| docs/AI_TESTING_APPROACH.md | AI 操作、回归和核验方案及来源 |
-| docs/AI_MCP_RUNBOOK.md | AI MCP 设备操作的门禁、证据和交接规范 |
-| docs/PRODUCT_BUILD_HANDOFF.md | 产品原生身份、构建摘要和交接清单 |
-| docs/FIXTURE_CONTRACTS.md | 账号、业务对象、媒体、verifier 和 cleanup 接口设计 |
-| docs/P0_BUSINESS_CLOSURES.md | 首批 P0 用户业务闭环和正反例准入顺序 |
-| docs/ACCESSIBILITY_AUDIT.md | 产品稳定 accessibilityLabel/testID 缺口审查 |
-| fixtures/media/ | 固定合成 PNG/MP4、生成器、解码校验器和 SHA-256 清单 |
-| docs/IOS_VALIDATION.md | iOS Simulator 实测、Expo Go 复跑和独立构建入口 |
-| docs/ANDROID_VALIDATION.md | Android 准备命令与设备 PoC 接续步骤 |
-| artifacts/ | 被 Git 忽略的私有日志、JUnit、截图和结果 |
-| NEXT_PHASE_EXECUTION_PROMPT.md | 当前阶段执行任务 |
-| PROJECT_ARCHITECTURE.md | 产品架构与两仓库集成边界 |
+以下结果来自 iOS Simulator 上的 Expo Go。Activity 最近一次验收使用 AutoTest `29257f0`、产品 `206b5e9`，两场共用相同的 Metro bundle，在两台全新模拟器上串行执行。运行代码、设备和证据版本按各自的 manifest 追溯。
 
-本轮迁入的测试资产来自产品分支 codex/app-android-message-flows 的 b6b157f，迁入后以 AutoTest 为维护来源。产品旧副本暂留作迁移基线。当前支持的产品版本包含两处定位约定，分别是验证码输入 login-verification-code 和消息 tab 的 player-messages-tab。
+| 用户路径 | 正常运行 | 故障注入与独立回查 |
+| --- | --- | --- |
+| 私有无视频练习，创建 → 详情 → 我的 → 内部训练 → 删除 | `9440cb45e5ba` 通过，创建与删除各一次，列表从 1 条变成 0 条，原行软删除 | `b9081acdc725` 最终确认后 worker 被终止，恢复新增写入 0 次。原始删除后 verifier 缺失，保留 `evidence_incomplete`。[Activity 验收](docs/ACTIVITY_RECOVERY_ACCEPTANCE.md) |
+| A 经 API 发送，B 在已打开的会话接收 | `82f8622bdab6` 通过，消息 POST 一次、数据库一条 | `796c5672cbf7` 接收后中断，按原客户端 ID 找到同一条消息，原始 verifier 未完成。[消息验收](docs/RECOVERY_MESSAGE_ACCEPTANCE.md) |
+| 游客导航与登录拦截 | 固定 CLI 完成游客回放，脚本化 Agent CLI 已验证导航与练习、比赛、课程选择 | 旧观察、错页面、遮罩与不唯一候选触发停止。MCP 业务操作、独立原生构建、Android UI 和双设备收发待验收。[iOS 记录](docs/IOS_VALIDATION.md) |
 
-iOS Simulator 已在 Expo Go SDK 54 上验证游客导航、私有练习的个人页回看与软删除，以及 A 通过 API 发送、B 前台接收的单端实验。独立 iOS 构建、交互式 Agent MCP 业务、Android UI 和双设备收发待实测。见 [iOS 验收与双账号准备](docs/IOS_VALIDATION.md)。
+**如何读结果**　任务 C 每场有 7 份成功的 JUnit，含游客返回首页 1 份、业务流程 6 份。中断场的原始删除阶段仍为 `started`，UI 汇总为 `unknown`。API、数据库和清理核验通过，故障实验达到预期。正常回归要求完整的 `passed`。
+
+## 从哪里开始
+
+- 了解设备、服务和证据怎样关联，阅读 [架构图谱](PROJECT_ARCHITECTURE.md) 和 [夹具契约](docs/FIXTURE_CONTRACTS.md)。
+- 选择验证范围，查看 [测试策略](AUTOMATION_TEST_STRATEGY.md)、[P0 业务覆盖](docs/P0_BUSINESS_CLOSURES.md) 和 [定位审查](docs/ACCESSIBILITY_AUDIT.md)。
+- 准备运行环境，查看 [iOS](docs/IOS_VALIDATION.md)、[Android](docs/ANDROID_VALIDATION.md)、[产品构建交接](docs/PRODUCT_BUILD_HANDOFF.md) 和 [合成媒体](fixtures/media/README.md)。
+- 使用 Agent，查看 [执行方案](docs/AI_TESTING_APPROACH.md) 与 [MCP 操作规范](docs/AI_MCP_RUNBOOK.md)。下一步见 [任务 D 执行提示语](NEXT_PHASE_EXECUTION_PROMPT.md)。
+
+测试资产由本仓库维护。`maestro/` 存放流程，`scripts/` 负责设备锁、执行、归集与恢复，`adapters/tennis_backend/` 导入产品的后端与数据库测试工具，`tests/` 存放回归测试。产品通过 `--app-repo` 或入口指定的 `APP_REPO` 接入。私有运行证据存放在被 Git 忽略的 `artifacts/`，复检历史 run 需要原执行机上的归档。
+
+## 只读复检现有归档
+
+在 AutoTest 根目录激活下文的 Python 环境，将 `RUN_ARTIFACTS` 指向包含 `manifest.json` 的 Activity 运行目录。消息恢复使用自己的 `run/` 子目录与专用入口。
+
+~~~bash
+python scripts/activity_recovery_adapter.py inspect "$RUN_ARTIFACTS"
+python scripts/recovery_message_adapter.py "$MESSAGE_RUN_DIR"
+~~~
+
+以上两个命令均为只读，按场景任选一个。退出 0 表示归档通过。Activity 的 `recover` 会追加编号收据。中断实验的退出 1 还须对照故障点、缺失项、业务回查、请求计数与清理证据。详见 [恢复协议](docs/PROCESS_RECOVERY_AND_EVIDENCE.md)。
 
 ## 准备环境
 
@@ -45,7 +52,7 @@ Maestro 从官方 2.14.0 release 下载并核对 checksums_sha256.txt，将 bin 
 
 现阶段 App 原生 package 尚未确认。设备构建需取得已确认的 Android applicationId 和可信 debug build 配置。可以独立准备工具。Expo 构建出现包名输入提示时先取消并确认身份。
 
-在任何设备控制前生成身份门禁收据。命令在缺少原生 ID 或 artifact 时返回非零，并写出产品交接清单；它不会猜测包名或创建构建。iOS 和 Android 使用不同临时网络文件：
+在独立原生构建的设备测试前生成身份门禁收据。Expo Go 入口另行核对宿主、项目与 Metro bundle。命令在缺少原生 ID 或 artifact 时返回非零，并写出产品交接清单；它不会猜测包名或创建构建。iOS 和 Android 使用不同临时网络文件：
 
 ~~~bash
 export IOS_NETWORK_CONFIG=/absolute/path/to/private/ios-network.json
@@ -180,7 +187,7 @@ Android 的默认平台保持兼容；iOS 必须显式选择 ios。两端都要�
 ## 检查与协作
 
 ~~~bash
-python -m unittest discover -s tests -v
+PYTHONPATH=. python -B -m unittest discover -s tests -v
 python -m py_compile scripts/*.py adapters/tennis_backend/*.py
 bash -n scripts/run-android-smoke.sh
 bash -n scripts/run-ios-smoke.sh
@@ -198,7 +205,7 @@ git diff --check
 
 ~~~bash
 export APP_REPO=/absolute/path/to/tennis_data_master_app
-export IOS_DEVICE_ID=<dedicated-simulator-udid>
+export IOS_DEVICE_ID='<dedicated-simulator-udid>'
 export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
 export MAESTRO_BIN="$HOME/.local/share/maestro/cli-2.14.0/bin/maestro"
 export MAESTRO_DRIVER_STARTUP_TIMEOUT=240000
@@ -207,7 +214,7 @@ python scripts/agent_cli_step.py --device "$IOS_DEVICE_ID" --task navigation \
   --artifacts "artifacts/ios-run/agent-cli-step/<request-id>"
 ~~~
 
-命令会把每次 observation 以 JSON 行写到终端。按刚输出的值逐步提交一个 decision，至少包含同一行的 request_id、observation_id、device_id、page_fingerprint、candidate 和精确 label；过期、重放或错绑定输入立即停止。日记评测使用 `--task journal --goal practice|match|lesson`，三个当前可见候选都会交给决策方，选择会影响实际单次 tap。shell 预置 decision 序列只用于替身回归。外部 MCP 不受本机互斥锁保护，必须在 CLI 前确认外部 session 已释放。
+命令会把每次 observation 以 JSON 行写到终端。按刚输出的值逐步提交一个 decision，至少包含同一行的 request_id、observation_id、device_id、page_fingerprint、candidate 和精确 label。日记任务还必须携带同一行的 `run_id`。过期、重放或错绑定输入立即停止。日记评测使用 `--task journal --goal practice|match|lesson`，三个当前可见候选都会交给决策方，选择会影响实际单次 tap。shell 预置 decision 序列只用于替身回归。外部 MCP 不受本机互斥锁保护，必须在 CLI 前确认外部 session 已释放。
 
 私有无视频练习 API gate 使用隔离 PostgreSQL 和现有消息 fixture 的 A/B 合成账号：
 
@@ -221,11 +228,27 @@ python adapters/tennis_backend/probe_activity_api.py --app-repo "$APP_REPO" --pl
 
 ### Expo Go 单设备 fixture
 
-按 [iOS 指南](docs/IOS_VALIDATION.md) 准备唯一 Booted 的专用设备、JDK 17、`MAESTRO_BIN`、同一项目的回环 Metro、专用数据库和 mode 0600 的合成 fixture。先对照 `fixture.log`、已有收据和 schema。每个阶段由下列入口持设备锁，`RUN_ARTIFACTS` 使用该 run 的私有目录。UI 失败先核对新树和业务状态，每次调用保留独立 JUnit。
+按 [iOS 指南](docs/IOS_VALIDATION.md) 准备唯一 Booted 的专用设备、JDK 17、Maestro 2.14.0 和产品 checkout。导出 `APP_REPO`、`TENNIS_APP_NETWORK_CONFIG`、`MAESTRO_BIN`、`IOS_DEVICE_ID` 与 `IOS_METRO_PORT`。Metro 使用 `--no-dev`，核对实际监听地址、所属进程和项目根。每次设备操作由相应入口加锁，避免嵌套持锁。
+
+**Activity 游客准备**　先在已验证项目中进入游客“我的”页。`NEW_GUEST_DIR` 指向已有私有父目录下全新的子目录。执行以下命令核对两次游客页，返回首页，再核对创建入口。
+
+~~~bash
+umask 077
+PYTHONPATH=. python -B -m scripts.activity_guest --device "$IOS_DEVICE_ID" --output "$NEW_GUEST_DIR"
+~~~
+
+确认 `guest.json`、截图、三份页面树及 JUnit 后，启动本场 iOS fixture。`FIXTURE_TMP_ROOT` 是本轮新建的私有临时根。数据库要求与上文相同。保持该终端运行。
+
+~~~bash
+TMPDIR="$FIXTURE_TMP_ROOT" TENNIS_API_ENV=development python adapters/tennis_backend/mobile_message_fixture.py \
+  --app-repo "$APP_REPO" serve --platform ios
+~~~
+
+在另一终端激活相同 Python 环境，导出 `TENNIS_API_ENV=development` 并恢复上文环境变量，从本场输出设置 `FIXTURE_FILE` 和 `RUN_ID`。核对 `fixture.log`、schema、设备及 bundle。游客核验与业务命令各自持锁，`activity-prepare` 独立运行时不会自动读取 `guest.json`。
 
 ~~~bash
 fixture_flow() {
-  .venv/bin/python scripts/run_ios_expo_go_fixture_flow.py \
+  python scripts/run_ios_expo_go_fixture_flow.py \
     --app-repo "$APP_REPO" --fixture "$FIXTURE_FILE" --device "$IOS_DEVICE_ID" \
     --artifacts "$RUN_ARTIFACTS" --stage "$@"
 }
@@ -234,30 +257,25 @@ fixture_flow() {
 每个新 fixture 独占一个 `RUN_ARTIFACTS`，建议设为 `$PWD/artifacts/ios-run/single-$RUN_ID`。首次执行前写入 `manifest.json` 和生命周期目录的 `single-run.json`，每次尝试先写 `attempt-start.json`，结束后归集 `receipt.json`、JUnit、截图和页面树。新窗口先按 run_id 离线查看。存在同名 run 时用 `--manifest` 指定，外部证据目录须显式传入 `--root`。
 
 ~~~bash
-.venv/bin/python scripts/single_plan.py feature-map
-.venv/bin/python scripts/single_plan.py doctor --inventory "$INVENTORY" --device "$IOS_DEVICE_ID"
-.venv/bin/python scripts/single_plan.py plan --changed 'app/app/(tabs)/messages.tsx' 'app/app/chat/[id].tsx'
-.venv/bin/python scripts/single_plan.py resume "$RUN_ID"
-.venv/bin/python scripts/inspect_single_run.py --run-id "$RUN_ID"
+python scripts/single_plan.py feature-map
+python scripts/single_plan.py doctor --inventory "$INVENTORY" --device "$IOS_DEVICE_ID"
+python scripts/single_plan.py plan --changed 'app/app/(tabs)/messages.tsx' 'app/app/chat/[id].tsx'
+python scripts/single_plan.py resume "$RUN_ID"
+python scripts/inspect_single_run.py --run-id "$RUN_ID"
 ~~~
 
 `INVENTORY` 是先前保存的 `xcrun simctl list devices --json`。doctor 只读本机工具与快照。plan 按仓库相对路径给出命中原因、前置、判据、缺口和未映射文件。resume 可加 `--inventory`、`--device` 和 `--build-id` 比较现场，始终禁止重放。inspect 的 `passed` 要求 UI、API、数据库和清理均成立。旧材料缺失的历史摘要标作 `observed_only`。
 
 **未读回归。** 使用新 iOS fixture，在对应 Metro 的游客首页执行一次 `fixture_flow message-unread`。入口持有设备锁，核对 B 的列表和空会话，A 通过 API 发送一次。列表刷新、首次进入、返回、重进分别产生 JUnit、截图和树。`read-{baseline,unread,read,returned,reentered}.json` 记录五次独立只读快照。数字仅在本轮目标行内有效，行内容聚合时查看 `observations` 中的 `unobserved` 与原始截图。失败后停止，先检查 intent、实际到达记录和业务 ID。
 
-**Activity。** 已有保存收据时直接使用原 `SAVE_DIR` 和 `ACTIVITY_ID`。全新 run 才从游客页执行 `fixture_flow activity-prepare`，确认私有对打表单后单次执行 `fixture_flow activity-save-detail`。将后者输出的阶段目录设为 `SAVE_DIR`。入口会自动生成 `create-receipt.json`。若保存异常退出且缺少该文件，先检查原始意图，再只读核验。
+**Activity 保存**　从已验证的游客首页执行 `fixture_flow activity-prepare`。确认私有无视频表单及本场标题后，单次执行 `fixture_flow activity-save-detail`。将输出的阶段目录设为 `SAVE_DIR`，从原始 `create-receipt.json` 读取 `ACTIVITY_ID`，对照 `save-binding.json`、owner 和创建响应。若保存结果未知，停止该 run 的写操作，保留缺失的原始收据。可在当前 fixture 仍在线时单独查询，将输出存放在归档外的私有诊断目录。
 
 ~~~bash
-(
-  umask 077
-  set -C
-  .venv/bin/python scripts/verify_activity_state.py --fixture "$FIXTURE_FILE" \
-    --title "AutoTest private practice $RUN_ID" --expect activity_exists_private \
-    > "$SAVE_DIR/create-receipt.json"
-)
+python scripts/verify_activity_state.py --fixture "$FIXTURE_FILE" \
+  --title "AutoTest private practice $RUN_ID" --expect activity_exists_private
 ~~~
 
-从已保存详情或项目首页执行 `fixture_flow activity-open-profile`。若树证明停在游客个人页，用 `fixture_flow activity-profile-login` 恢复 A。核对本轮昵称后执行 `fixture_flow activity-open-training`，查看 `training.json`。只有本轮行拥有唯一启用的 `profile.activity.delete` 子节点，才可执行以下阶段。`ACTIVITY_ID` 来自原创建收据。保存和删除 intent 位于 fixture 生命周期目录，更换输出目录不能重新派发。
+**Activity 回看与删除**　从已保存详情或项目首页执行 `fixture_flow activity-open-profile`。若树证明停在游客个人页，用 `fixture_flow activity-profile-login` 恢复 A。核对本轮昵称后执行 `fixture_flow activity-open-training`，查看 `training.json`。核对本轮行内唯一启用的 `profile.activity.delete` 子节点后，选择一个删除入口。正常对照使用下方命令。`ACTIVITY_ID` 来自原创建收据。保存和删除 intent 位于 fixture 生命周期目录，更换输出目录不能重新派发。
 
 ~~~bash
 fixture_flow activity-delete --save-dir "$SAVE_DIR" --activity-id "$ACTIVITY_ID"
@@ -265,26 +283,28 @@ fixture_flow activity-delete --save-dir "$SAVE_DIR" --activity-id "$ACTIVITY_ID"
 
 确认与打开弹窗各有 JUnit。仅在曾因 `wrong_activity_dialog` 停在确认前、弹窗仍开且没有删除 intent 时，入口支持附加 `--open-prompt <原弹窗阶段目录>` 核对原始证据并继续。确认结果未知时只用 `scripts/verify_activity_state.py` 加 `--activity-id "$ACTIVITY_ID" --expect activity_soft_deleted` 和原 fixture、标题回查。禁止重放。
 
+**Activity 中断实验**　用另一个全新 run 到达同样的列表。从列表直接启动 supervisor，由它独占删除步骤，随后回查并负责 fixture 清理。此场跳过普通删除和文末正常 finalize。详见 [配对复跑步骤](docs/ACTIVITY_RECOVERY_NEXT_PHASE.md)。
+
 **单端消息。** 使用全新 fixture，`fixture_flow message-b-ready` 确认游客登录为 B 且与本轮 A 的空会话在前台。持设备锁核对新树、空会话和同一项目后，在同一个私有目录完成消息阶段。发送成功且 POST 与 by-client-id 的 ID 一致后，将该 ID 设为 `MESSAGE_ID`。
 
 ~~~bash
-.venv/bin/python scripts/send_foreground_fixture_message.py --fixture "$FIXTURE_FILE" \
+python scripts/send_foreground_fixture_message.py --fixture "$FIXTURE_FILE" \
   --intent "$RUN_ARTIFACTS/intent.json" --output "$RUN_ARTIFACTS/send.json"
 ~~~
 
 成功后执行 `fixture_flow message-b-receive`，并独立验证持久化。发送器将唯一意图保存在 fixture 生命周期目录，`--intent` 是私有副本。服务端在 `message-posts.jsonl` 独立记录目标端点的请求数。换目录、工作区或窗口时，已有意图只允许认证后查询 by-client-id，另存 `recovery.json`，消息派发次数应为 0。旧协议只能凭已核实的原 intent 回查。原始 HTTP 未知时仍保留首次失败。
 
 ~~~bash
-.venv/bin/python scripts/verify_foreground_fixture_message.py --fixture "$FIXTURE_FILE" \
+python scripts/verify_foreground_fixture_message.py --fixture "$FIXTURE_FILE" \
   --message-id "$MESSAGE_ID" --output "$RUN_ARTIFACTS/database.json"
 ~~~
 
-**归集与清理。** 三种场景先归集收据。只停止本轮 fixture，等进程退出后再独立检查原始 TMPDIR 与 schema。finalize 仅归集新版 manifest 并复核。历史归档只使用 inspect 或 resume。
+**正常场归集与清理。** 单端消息、未读回归和正常 Activity 先归集收据，确认目标目录中尚无 `cleanup.json`。只停止本轮 fixture，等进程退出后再独立检查原始 TMPDIR 与 schema。finalize 仅归集新版 manifest 并复核。历史归档只使用 inspect 或 resume。
 
 ~~~bash
-.venv/bin/python scripts/run_single_experiment.py collect --manifest "$RUN_ARTIFACTS/manifest.json"
+python scripts/run_single_experiment.py collect --manifest "$RUN_ARTIFACTS/manifest.json"
 # 在 fixture 终端停止该进程并确认退出后继续
-.venv/bin/python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" \
+python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" \
   check-cleanup "$RUN_ID" --tmp-root "$FIXTURE_TMP_ROOT" --output "$RUN_ARTIFACTS/cleanup.json"
-.venv/bin/python scripts/run_single_experiment.py finalize --manifest "$RUN_ARTIFACTS/manifest.json"
+python scripts/run_single_experiment.py finalize --manifest "$RUN_ARTIFACTS/manifest.json"
 ~~~

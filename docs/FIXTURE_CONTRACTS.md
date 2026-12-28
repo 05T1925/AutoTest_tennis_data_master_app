@@ -1,37 +1,26 @@
 # 测试夹具接口设计
 
-这份文档定义 AutoTest 后续业务场景的夹具边界。夹具只在本机专用数据库和临时媒体目录运行；每次写入都属于一个新的 run_id，不会使用生产、共享测试服务器或开发人员个人账户。
+每次实验在本机专用空库中建立独立 schema、合成账号和临时目录。运行与清理共同使用初始 `run_id`、数据库身份和原始 `TMPDIR`。环境变量和完整命令见 [README](../README.md)。
 
-## 共同接口
+## 已实现的入口
 
-每个场景适配器提供四个动作：
+在仓库根运行 `python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO"`，后接以下子命令之一。
 
-    serve --platform <ios|android> --scenario <name>
-    verify <fixture.json>
-    check-cleanup <run_id> --tmp-root <fixture-tmp-root>
-    describe <scenario>
+| 子命令 | 职责 |
+| --- | --- |
+| `serve --platform ios` 或 `serve --platform android` | 校验数据库和网络，建立 A/B 及空会话，启动本机服务。私有 `fixture.json` 权限为 0600，包含 run、schema、database、platform、API origin、账号、合成验证码、会话 ID 和日志路径。 |
+| `verify "$FIXTURE_FILE"` | 独立查询该 fixture 的消息记录。单端前台消息另有 `scripts/verify_foreground_fixture_message.py`。 |
+| `check-cleanup "$RUN_ID" --tmp-root "$FIXTURE_TMP_ROOT" --output "$CLEANUP_FILE"` | 服务退出后，独立回读原 schema、临时目录及到达记录。指定全新输出路径。 |
 
-serve 只创建本轮 fixture，绑定本机 loopback，并输出 mode 0600 的 fixture.json。fixture 文件只通过私有环境变量和本地命令传递，不能写入 flow、仓库文档、模型提示或日志。安全 lifecycle fixture.log 只含 run_id、平台、schema、API origin、状态阶段和时间，留在 AutoTest 私有 artifacts。verify 只读查询本轮 schema，返回 sender、members、object IDs、正文或状态及唯一性结果；不能通过 SQL 直接修改共享数据。check-cleanup 用独立数据库连接回读本轮 schema 不存在，并检查本轮临时目录不存在。清理结果不从 UI passed 字段推断。
+Activity 复用 A/B 账号，由 App 或独立 API 探针创建私有练习。`scripts/verify_activity_state.py` 只读核对数据库身份、owner、标题、可见性和视频数。删除后以 `--activity-id` 绑定原行。B 的权限响应由 `probe_activity_api.py` 核验。
 
-每次 fixture 的最小描述包含：
+`artifacts/backend/fixture-lifecycle/<run_id>/` 中，`auth-arrivals.jsonl` 记录认证操作，`message-posts.jsonl` 记录消息 POST，`activity-arrivals.jsonl` 按 arrival ID 配对创建或删除的到达和响应。只统计对应的请求事件。任务 C 每场两次 phone-login、一次创建、一次删除。两次写入对应四条 Activity 事件。身份、业务写入和恢复期增量分别报告。写结果未知时只读回查。
 
-    {
-      "run_id": "012345abcdef",
-      "scenario": "message.foreground",
-      "platform": "ios",
-      "database": "tennis_mobile_e2e_local",
-      "schema": "test_mobile_012345abcdef",
-      "api_origin": "http://127.0.0.1:18080",
-      "accounts": {},
-      "objects": {},
-      "media": []
-    }
+## 场景设计范围
 
-账号、正文、文件名和客户端幂等键都必须包含本轮 run_id。发送或提交结果不明时，runner 先停止并核验，不自动重试写操作。
+下表是业务所需数据与断言，包含尚待实现的场景。实际 CLI 使用上面的三个子命令。
 
-## 场景接口
-
-| 场景 | serve 创建 | verify 只读核验 | 清理范围 |
+| 场景 | 数据准备 | 只读核验 | 清理范围 |
 | --- | --- | --- | --- |
 | account.session | 两个合成账号、验证码、登录前状态 | user ID、会话归属、账号之间没有串用 | 本轮账号、会话和 schema |
 | social.post | A 的可见性、正文、可选来源 Activity | Post 唯一 ID、作者、正文、Feed 出现和个人页回看 | Post、关联引用和本轮媒体 |
@@ -42,18 +31,18 @@ serve 只创建本轮 fixture，绑定本机 loopback，并输出 mode 0600 的 
 | privacy.cross_account | A 的私有 Activity/Video，B 的非成员身份 | A 可见、B 返回未授权/不存在且不泄露元数据 | 私有对象、媒体和本轮权限关系 |
 | coach.lesson | 教练、学员、课程、教学笔记和关系 ID | 成员关系、笔记作者、课程归属、跨账号访问限制 | 课程、关系、笔记及媒体 |
 
-activity.private-practice 使用开发环境隔离 PostgreSQL 与 A/B 合成账号；只读 verifier 核对 A/B API 权限、Activity 字段、0 个视频、deleted_at 和唯一 run_id。API 写结果未知时按标题或 ID 回查，禁止自动重发。
-
 场景适配器不新增绕过认证、万能 token、隐藏管理接口或发布构建后门。需要产品支持的新关系或权限时，先记录最小 API/fixture 需求并取得产品侧实现，再把只读 verifier 加入 AutoTest。
 
 ## 证据要求
 
-每个 runner 使用统一 run manifest，至少记录 request_id、run_id、平台、任务/flow revision、设备 owner、产品 commit、AutoTest commit、app ID、API origin、构建摘要、fixture 描述、JUnit、截图/页面树、verify 和 cleanup 路径。状态按 claimed、running、verified、passed、failed 或 inconclusive 记录。verified 表示 UI 与只读业务 verifier 完成；只有消费同一 run_id/schema 的独立 cleanup 回读后才能 finalize 为 passed。UI、业务 verifier、证据保存和 cleanup 分开判定；任一缺失都不能生成完整通过结论。
+按入口保留 run、request、设备、构建或 bundle、版本、原始阶段状态、JUnit、截图、页面树和独立清理结果。正常验收要求业务与证据完整。中断后另存恢复结果，保留原有 `unknown` 或 `evidence_incomplete`。单端前台消息采用七阶段日志与索引，Activity 使用保存绑定、删除意图、阶段目录及恢复收据。结构见 [执行架构](../PROJECT_ARCHITECTURE.md)。
 
 固定 PNG/MP4 资产应放在被审阅的 fixtures/media/，附 SHA-256、来源和许可说明。当前合成 PNG/MP4 完全由 AutoTest 的 Swift/AVFoundation 生成器绘制，没有使用外部素材；由项目创建的流程图样本在本仓库供内部测试使用。MP4 为无音轨 H.264，320×240、12 fps、2 秒，另用 AVFoundation/avconvert 检查可读性。未取得许可或无法固定摘要的本地相册素材不进入设备测试。
 
 当前已实现：
 
+- Activity 私有练习的保存与删除、独立回查、删除确认后中断恢复。
+- 单端前台消息的真实 runner、接收后中断恢复。
 - message.foreground / message.background 的本机 PostgreSQL fixture、只读 verifier 和清理回读。
 - Android 10.0.2.2 与 iOS 127.0.0.1 的显式网络适配。
 - iOS/Android 消息 runner 的构建一致性和设备独占门禁。
