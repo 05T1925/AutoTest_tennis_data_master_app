@@ -6,8 +6,10 @@ import re
 from pathlib import Path
 from uuid import UUID
 
+from scripts.activity_delete import FlowError, require_activity_dialog, require_activity_row
 from scripts.artifact_index import canonical, digest, locked, local_root, now, parse_json, read_local, write_exclusive
 from scripts.inspect_single_run import ACTIVITY, inspect_run
+from scripts.run_manifest import validate_junit_case
 
 
 class ActivityRecoveryError(ValueError):
@@ -98,13 +100,14 @@ def identity_for_activity(manifest):
 def load_activity_manifest(root):
     for name in ("manifest.json", "run.json"):
         try:
-            return name, _json(root, name), digest(read_local(root, name))
+            raw = read_local(root, name)
+            return name, parse_json(raw), digest(raw)
         except FileNotFoundError:
             continue
     raise ActivityRecoveryError("Activity manifest is missing")
 
 
-def validate_intent(value, identity, action, activity_id=None):
+def validate_intent(value, identity, action, activity_id=None, *, stages=None):
     require(value.get("run_id") == identity["run_id"] and value.get("schema") == identity["schema"],
             action + " intent identity mismatch")
     require(value.get("action") == ("create" if action == "save" else "delete"),
@@ -114,11 +117,19 @@ def validate_intent(value, identity, action, activity_id=None):
     require(value.get("owner_user_id") == identity["owner_user_id"], action + " intent owner mismatch")
     require(isinstance(value.get("request_id"), str) and value["request_id"],
             action + " intent request ID missing")
-    if value.get("contract_version") == 1:
+    if "contract_version" in value or stages is not None:
+        require(value.get("contract_version") == 1, action + " intent version mismatch")
         require(value.get("request_id") == identity["request_id"],
                 action + " intent request ID mismatch")
         require(isinstance(value.get("attempt_id"), str) and value["attempt_id"],
                 action + " intent attempt ID missing")
+        stage = "activity-save-detail" if action == "save" else "activity-delete"
+        attempts = [entry for entry in stages or [] if entry["stage"] == stage
+                    and entry["attempt_id"] == value["attempt_id"]]
+        require(len(attempts) == 1 and attempts[0]["request_id"] == identity["request_id"],
+                action + " intent does not match a recorded attempt")
+        require(all(value.get(k) == identity[k] for k in ("api_origin", "autotest_commit", "product_commit")),
+                action + " intent source mismatch")
     require(value.get("device_id") == identity["device_id"] and value.get("app_id") == identity["app_id"],
             action + " intent device or app mismatch")
     require(value.get("bundle_sha256") == identity["build_id"], action + " intent bundle mismatch")
@@ -129,6 +140,18 @@ def validate_intent(value, identity, action, activity_id=None):
         require(_activity_id(value.get("activity_id"), "delete intent activity_id") == activity_id,
                 "delete intent Activity binding mismatch")
     return value
+
+
+def validate_save_binding(root, identity, activity_id):
+    binding = _json(root, "save-binding.json")
+    save_intent = read_local(root, "save-intent.json")
+    require(binding.get("run_id") == identity["run_id"] and binding.get("schema") == identity["schema"]
+            and binding.get("owner_user_id") == identity["owner_user_id"]
+            and binding.get("activity_id") == activity_id and activity_id is not None
+            and binding.get("request_id") == parse_json(save_intent).get("request_id")
+            and binding.get("status") == "activity_exists_private"
+            and binding.get("database_read_only") is True, "save binding mismatch")
+    require(binding.get("intent_sha256") == digest(save_intent), "save binding intent digest mismatch")
 
 
 def read_arrivals(root, identity, *, raw=None):
@@ -247,6 +270,82 @@ def _lookup_check(lookup, identity, activity_id):
     return state
 
 
+def validate_confirmation(root, identity, barrier, worker_pid):
+    """Check the same confirmation before SIGKILL and during offline review."""
+    manifest = _json(root, "manifest.json")
+    require(manifest.get("stages") and identity_for_activity(manifest) == identity, "confirmation run changed")
+    attempt = manifest["stages"][-1]
+    require(manifest.get("status") == "running" and type(worker_pid) is int and worker_pid > 1
+            and attempt["stage"] == "activity-delete" and attempt["status"] == "started"
+            and barrier.get("stage") == "after_confirm_before_verify" and barrier.get("replay_allowed") is False
+            and barrier.get("worker_pid") == worker_pid and barrier.get("run_id") == identity["run_id"]
+            and barrier.get("activity_id") == manifest["creation"]["activity_id"]
+            and barrier.get("request_id") == identity["request_id"] == attempt["request_id"]
+            and barrier.get("attempt_id") == attempt["attempt_id"]
+            and barrier.get("device_id") == identity["device_id"], "wrong confirmation attempt")
+    junit = read_local(root, attempt["junit"])
+    require(digest(junit) == barrier.get("junit_sha256"), "confirmation JUnit changed")
+    validate_junit_case(junit, "activity-confirm-delete", "maestro/ios-activity-confirm-delete.yaml",
+                        device=identity["device_id"])
+    folder = (root / attempt["junit"]).parent
+    require(folder.parent == root and attempt["junit"] == f"{folder.name}/junit.xml"
+            and attempt["receipt"] == f"{folder.name}/receipt.json"
+            and _json(root, f"{folder.name}/attempt-start.json") == attempt, "wrong confirmation directory")
+    validate_junit_case(read_local(root, f"{folder.name}/prompt/junit.xml"), "activity-delete",
+                        "maestro/ios-activity-delete.yaml", device=identity["device_id"])
+    try:
+        require_activity_row(json.loads(read_local(root, f"{folder.name}/row.json")), identity["run_id"])
+        require_activity_dialog(json.loads(read_local(root, f"{folder.name}/dialog.json")), identity["run_id"])
+    except FlowError as error:
+        raise ActivityRecoveryError(str(error)) from None
+    require(_json(root, f"{folder.name}/database-before.json") == manifest["creation"], "wrong pre-delete row")
+    for name in ("api-before.json", "api-at-dialog.json"):
+        api = _json(root, f"{folder.name}/{name}")
+        require(all(api[key] == manifest["creation"][key] for key in
+                    ("run_id", "schema", "owner_user_id", "title", "activity_id", "status"))
+                and api["detail_status"] == api["profile_status"] == 200 and api["training_matches"] == 1,
+                "wrong pre-delete API evidence")
+    require(not any((folder / name).exists() for name in ("receipt.json", "database-after.json", "api-after.json"))
+            and not (root / "verified-by-id.json").exists(), "unexpected post-confirmation verifier")
+
+
+def _interruption_lookup(root, identity, activity_id, summary, cleanup):
+    start = _json(root, "activity-supervisor-start.json")
+    stopped = _json(root, "activity-supervisor-exit.json")
+    barrier = _json(root, "activity-barrier.json")
+    before = _json(root, "activity-before-recovery.json")
+    for receipt in (start, stopped, before):
+        require(receipt["run_id"] == identity["run_id"] and receipt["activity_id"] == activity_id,
+                "interruption identity mismatch")
+    require(start["request_id"] == identity["request_id"] and start["device_id"] == identity["device_id"]
+            and start["replay_allowed"] is False
+            and stopped["barrier"] == barrier and stopped["worker_exit_code"] == -9 and stopped["signal"] == "SIGKILL",
+            "interruption worker mismatch")
+    validate_confirmation(root, identity, barrier, stopped["worker_pid"])
+    _check_arrivals(summary, activity_id, complete=True)
+    require(before["sha256"] == summary["raw_sha256"] and before["create_count"] == before["delete_count"] == 1,
+            "Activity arrivals changed during recovery")
+    require(cleanup and cleanup.get("independent") is True and cleanup.get("device_lock_released") is True
+            and cleanup.get("write_count") == cleanup.get("activity_arrival_count") == 2
+            and cleanup.get("activity_response_count") == 2
+            and cleanup.get("processes_stopped") is True and cleanup.get("fixture_pid") == start["fixture_pid"],
+            "unconfirmed supervisor cleanup")
+    lookup = _json(root, "activity-recovery-lookup.json")
+    db = _json(root, "activity-recovery-db.json")
+    api = _json(root, "activity-recovery-api.json")
+    require(all(db[key] == api[key] == lookup[key] for key in
+                ("run_id", "schema", "owner_user_id", "activity_id", "status"))
+            and db["status"] == "activity_soft_deleted" and db["database_read_only"] is True
+            and db["title"] == api["title"] == identity["title"]
+            and db["deleted_at"] == lookup["deleted_at"] and db["count"] == lookup["count"] == 1
+            and db["video_count"] == lookup["video_count"] == 0
+            and api["detail_error_code"] == lookup["detail_error_code"] == "TENNIS_ACTIVITY_NOT_FOUND"
+            and api["profile_status"] == lookup["profile_status"] == 200
+            and api["detail_status"] == 404 and api["training_matches"] == 0,
+            "interruption readback mismatch")
+    return lookup
+
+
 def evaluate_activity(root, *, lookup=None, cleanup_observation=None):
     root = local_root(root)
     report = {"recovery_version": 1, "status": "evidence_incomplete", "replay_allowed": False,
@@ -305,28 +404,13 @@ def evaluate_activity(root, *, lookup=None, cleanup_observation=None):
             path = root / name
             if path.is_file():
                 intent = _json(root, name)
-                validate_intent(intent, identity, action, activity_id)
-                if intent.get("contract_version") == 1:
-                    stage = "activity-save-detail" if action == "save" else "activity-delete"
-                    attempts = [entry for entry in manifest["stages"] if entry["stage"] == stage
-                                and entry["attempt_id"] == intent["attempt_id"]]
-                    require(len(attempts) == 1 and attempts[0]["request_id"] == identity["request_id"],
-                            action + " intent does not match a recorded attempt")
-                    require(all(intent.get(k) == identity[k] for k in ("api_origin", "autotest_commit", "product_commit")),
-                            action + " intent source mismatch")
+                validate_intent(intent, identity, action, activity_id, stages=manifest.get("stages"))
                 report[action + "_intent"] = {"path": name, "sha256": digest(read_local(root, name))}
             elif summary["delete_count" if action == "delete" else "create_count"]:
                 report["missing"].append(name)
         binding_path = root / "save-binding.json"
         if binding_path.is_file():
-            binding = _json(root, "save-binding.json")
-            require(binding.get("run_id") == identity["run_id"] and binding.get("schema") == identity["schema"]
-                    and binding.get("owner_user_id") == identity["owner_user_id"]
-                    and binding.get("activity_id") == activity_id
-                    and binding.get("database_read_only") is True,
-                    "save binding mismatch")
-            save_intent = read_local(root, "save-intent.json")
-            require(binding.get("intent_sha256") == digest(save_intent), "save binding intent digest mismatch")
+            validate_save_binding(root, identity, activity_id)
             report["save_binding"] = {"path": "save-binding.json", "sha256": digest(read_local(root, "save-binding.json"))}
         elif manifest.get("status") == "passed":
             report["missing"].append("save-binding.json")
@@ -342,6 +426,17 @@ def evaluate_activity(root, *, lookup=None, cleanup_observation=None):
                     "cleanup Activity arrival count mismatch")
             report["cleanup_observation"] = {"path": cleanup_observation, "sha256": digest(read_local(root, cleanup_observation))}
             report["cleanup"] = "passed" if cleanup.get("schema_absent") is True and cleanup.get("fixture_files_absent") is True else "failed"
+        if (root / "activity-supervisor-start.json").exists():
+            require(not report["missing"] and "save_binding" in report and inspect.get("status") == "incomplete"
+                    and len(inspect["errors"]) == 1 and inspect["errors"][0].startswith("attempts:")
+                    and inspect.get("cleanup") == "passed" and inspect.get("last_confirmed_stage") == "activity-open-training",
+                    "interrupted Activity prerequisites incomplete")
+            verified = _interruption_lookup(root, identity, activity_id, summary, cleanup_value)
+            require(lookup is None or lookup == verified, "conflicting supervisor lookup")
+            lookup = verified
+            report["missing"].append("original post-delete verifier")
+            report["interruption"] = {"stage": "after_confirm_before_verify", "worker_exit_code": -9,
+                                      "business_replay_count": 0}
         if lookup is not None:
             state = _lookup_check(lookup, identity, activity_id)
             report["lookup"] = dict(read_only=True, status=state)

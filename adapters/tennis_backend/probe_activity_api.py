@@ -138,9 +138,12 @@ def verify_fixture_state(dsn, database, fixture, title, expected_status):
             and row[3] == "private" and row[4] == title, "identity_or_permission_mismatch")
     deleted = bool(row[5])
     require(videos == 0 and deleted == (expected_status == "activity_soft_deleted"), "activity_state_mismatch")
-    return {"run_id": run_id, "schema": fixture["schema"], "title": title, "activity_id": row[0],
-            "owner_user_id": row[1], "status": expected_status, "video_count": videos,
-            "database_read_only": True}
+    receipt = {"run_id": run_id, "schema": fixture["schema"], "title": title, "activity_id": row[0],
+               "owner_user_id": row[1], "status": expected_status, "video_count": videos,
+               "database_read_only": True}
+    if deleted:
+        receipt.update(count=len(rows), deleted_at=str(row[5]))
+    return receipt
 
 
 def _verify_private_practice(activity, summary, receipt):
@@ -203,7 +206,7 @@ def verify_profile_activity(port, token, receipt):
         _verify_private_practice(matches[0], matches[0], receipt)
     return {"run_id": run_id, "schema": receipt["schema"], "title": receipt["title"], "activity_id": activity_id,
             "owner_user_id": owner, "status": status, "detail_status": detail_status, "profile_status": 200,
-            "training_matches": len(matches)}
+            "training_matches": len(matches), "detail_error_code": detail["detail"]["code"] if deleted else None}
 
 
 def exercise(port, dsn, fixture, report, persist):

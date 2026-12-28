@@ -117,23 +117,10 @@ def _activity_id_from_response(raw):
     except (TypeError, ValueError, UnicodeDecodeError):
         return None
 
-    def find(item):
-        if isinstance(item, dict):
-            candidate = item.get("tennis_activity_id") or item.get("activity_id")
-            if isinstance(candidate, str) and candidate:
-                return candidate
-            for child in item.values():
-                found = find(child)
-                if found:
-                    return found
-        elif isinstance(item, list):
-            for child in item:
-                found = find(child)
-                if found:
-                    return found
+    if not isinstance(value, dict):
         return None
-
-    return find(value)
+    candidate = value.get("tennis_activity_id") or value.get("activity_id")
+    return candidate if isinstance(candidate, str) and candidate else None
 
 
 def observe_activity_requests(app, directory, run_id):
@@ -171,16 +158,16 @@ def observe_activity_requests(app, directory, run_id):
                 chunk = message.get("body", b"")
                 if len(response_body) <= 1024 * 1024:
                     response_body.extend(chunk[: 1024 * 1024 + 1 - len(response_body)])
+                if not message.get("more_body", False):
+                    # A client can inspect the journal as soon as it receives the final chunk.
+                    # This records the response produced by the app, independently of delivery.
+                    record_fixture_event(path, run_id, "activity_response", kind="activity_response",
+                                         operation=operation, method=method, endpoint=scope["path"],
+                                         arrival_id=arrival_id, http_status=response_status,
+                                         activity_id=_activity_id_from_response(bytes(response_body)))
             await send(message)
 
-        try:
-            return await app(scope, receive, capture)
-        finally:
-            response = {"kind": "activity_response", "operation": operation, "method": method,
-                        "endpoint": scope.get("path"), "arrival_id": arrival_id,
-                        "http_status": response_status,
-                        "activity_id": object_id or _activity_id_from_response(bytes(response_body))}
-            record_fixture_event(path, run_id, "activity_response", **response)
+        return await app(scope, receive, capture)
 
     return observed
 
@@ -338,7 +325,8 @@ def serve(dsn: str, database: str, app_repo: Path, platform: str) -> None:
                     observe_activity_requests(app, run_evidence, run_id), run_evidence, run_id, conversation
                 )
                 config = uvicorn.Config(observed, lifespan="off", access_log=False, log_level="warning")
-                record_fixture_event(fixture_log, run_id, "serving", bind_host=HOST, port=settings.backend_port)
+                record_fixture_event(fixture_log, run_id, "serving", bind_host=HOST, port=settings.backend_port,
+                                     fixture_pid=os.getpid())
                 uvicorn.Server(config).run(sockets=[listener])
         finally:
             signal.signal(signal.SIGTERM, previous_term)

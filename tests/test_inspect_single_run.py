@@ -2,15 +2,21 @@
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from scripts import activity_recovery_supervisor as supervisor
+from scripts.activity_recovery_evidence import inspect_activity_recovery
 from scripts.inspect_single_run import inspect_run, validate_unread_ui
 from scripts.run_manifest import ManifestError, create_run_manifest
 from scripts.run_single_experiment import RunRecorder
 from scripts.send_foreground_fixture_message import SendError
 from scripts.single_plan import resume
+from tests.test_activity_recovery_adapter import arrival_events
 
 
 RUN = "abcdef123456"
@@ -478,6 +484,7 @@ class InspectSingleRunTest(unittest.TestCase):
                   {"stage": "serving", "bind_host": "127.0.0.1", "port": 18080}]
         write(log, "".join(json.dumps({"run_id": RUN, **event}) + "\n" for event in events))
         self.lifetime = log.parent
+        self.fixture = fixture
         return RunRecorder.start(self.root / "recorded", task=task, fixture=fixture, device=DEVICE,
                                  alias="Test", metro=METRO, product_commit="a" * 40, autotest_commit="b" * 40,
                                  reused_save=reused_save)
@@ -521,6 +528,117 @@ class InspectSingleRunTest(unittest.TestCase):
         write(folder / "junit.xml", junit)
         _, save = self.begin(RunRecorder(rec.path), 1)
         self.assertEqual(save["stage"], "activity-save-detail")
+
+    def test_arrival_collection_rejects_replaced_source_or_snapshot(self):
+        rec = self.recorder(task="activity.profile.review")
+        source = self.lifetime / "activity-arrivals.jsonl"
+        snapshot = rec.run_dir / source.name
+        write(source, b"first\n")
+        rec.collect()
+        write(source, b"other\nsecond\n")
+        with self.assertRaisesRegex(ManifestError, "append-only"):
+            rec.collect()
+        self.assertEqual(snapshot.read_bytes(), b"first\n")
+        write(source, b"first\nsecond\n")
+        write(snapshot, b"changed\n")
+        with self.assertRaisesRegex(ManifestError, "snapshot changed"):
+            rec.collect()
+        self.assertFalse((rec.run_dir / "activity-arrivals.initial.jsonl").exists())
+
+    def test_activity_interruption_keeps_original_attempt_open_after_recovery(self):
+        self.activity(new=True)
+        rec = self.recorder(task="activity.profile.review")
+        root = rec.run_dir
+        fixture_path = self.root / "fixture" / "fixture.json"
+        write(fixture_path, self.fixture)
+        events = arrival_events(activity_id=OBJECT)
+        arrivals = self.lifetime / "activity-arrivals.jsonl"
+        created = self.manifest["creation"]
+        intent = {**IDENTITY, "owner_user_id": SENDER, "contract_version": 1, "device_id": DEVICE,
+                  "app_id": "host.exp.Exponent", "bundle_sha256": METRO["bundle_sha256"],
+                  "api_origin": ORIGIN, "product_commit": "a" * 40, "autotest_commit": "b" * 40,
+                  "request_id": rec.request_id, "outcome": "unknown", "replay_allowed": False}
+        for index in range(5):
+            folder, receipt = self.begin(rec, index)
+            write(folder / "receipt.json", receipt)
+            write(folder / "junit.xml", (self.run / folder.name / "junit.xml").read_bytes())
+            if receipt["stage"] == "activity-save-detail":
+                saved = folder
+                write(self.lifetime / "activity-save-intent.json", {**intent, "action": "create",
+                      "title": created["title"], "attempt_id": receipt["attempt_id"], "stage_dir": str(folder)})
+                write(saved / "create-receipt.json", created)
+                write(arrivals, "".join(json.dumps(e) + "\n" for e in events[:2]))
+            if receipt["stage"] == "activity-open-training":
+                write(folder / "training.json", (self.prompt / "row.json").read_bytes())
+            rec.finish_attempt(receipt["attempt_id"])
+        write(root / "save-binding.json", {**created, "request_id": rec.request_id,
+              "intent_sha256": hashlib.sha256((root / "save-intent.json").read_bytes()).hexdigest()})
+        rec.collect()
+        interrupt = supervisor._interrupt_worker
+
+        def synthetic_worker(command, directory, identity, activity_id, timeout):
+            self.assertIn("activity-delete", command)
+            confirm, entry = self.begin(rec, 6)
+            for name in ("prompt/junit.xml", "row.json", "dialog.json", "database-before.json", "api-before.json"):
+                write(confirm / name, (self.prompt / name).read_bytes())
+            for name in ("api-at-dialog.json", "junit.xml"):
+                write(confirm / name, (self.confirm / name).read_bytes())
+            write(self.lifetime / "activity-delete-intent.json", {**intent, "action": "delete",
+                  "activity_id": activity_id, "attempt_id": entry["attempt_id"], "stage_dir": str(confirm)})
+            write(arrivals, "".join(json.dumps(e) + "\n" for e in events))
+            code = """
+import os, sys, json
+from pathlib import Path
+from scripts.run_ios_expo_go_fixture_flow import wait_after_confirmation
+folder = Path(sys.argv[1])
+metadata = json.loads((folder / 'attempt-start.json').read_text())
+metadata.update(run_id=sys.argv[2], device_id=sys.argv[3])
+wait_after_confirmation(folder, metadata, sys.argv[4], os.environ, 'synthetic-session')
+"""
+            worker = [sys.executable, "-c", code, str(confirm), RUN, DEVICE, activity_id]
+            return interrupt(worker, directory, identity, activity_id, timeout)
+
+        def cleanup(*args):
+            return {**IDENTITY, "schema_absent": True, "fixture_files_absent": True,
+                    "cleanup_scope_sha256": CLEANUP_SCOPE, "message_post_count": 0,
+                    "message_posts_sha256": hashlib.sha256(b"").hexdigest(),
+                    "activity_create_count": 1, "activity_delete_count": 1,
+                    "activity_arrival_count": 2, "activity_response_count": 2,
+                    "activity_arrivals_sha256": hashlib.sha256(arrivals.read_bytes()).hexdigest()}
+
+        database = self.fixture["database"]
+        row = (OBJECT, SENDER, "casual_hit", "private", created["title"], "2026-12-28T00:00:00Z")
+        replies = [{"detail": {"code": "TENNIS_ACTIVITY_NOT_FOUND"}}, {"training": []}]
+        with patch.dict(os.environ, PYTHONPATH=str(supervisor.ROOT)), patch.object(supervisor, "ROOT", self.root), \
+                patch.object(supervisor, "check_fixture_owner", return_value=self.lifetime), \
+                patch.object(supervisor, "local_database", return_value=("dsn", database)), \
+                patch.object(supervisor, "_interrupt_worker", side_effect=synthetic_worker), \
+                patch("adapters.tennis_backend.probe_activity_api.read_activity_state", return_value=([row], 0)), \
+                patch("adapters.tennis_backend.probe_activity_api.request", side_effect=replies) as http, \
+                patch.object(supervisor, "stop_fixture") as stop, patch.object(supervisor, "check_cleanup", cleanup), \
+                patch.object(supervisor, "device_released", return_value=True):
+            result = supervisor.supervise_delete(app_repo=self.root, fixture_path=fixture_path, manifest=rec.path,
+                device=DEVICE, save_dir=saved, activity_id=OBJECT, fixture_pid=12345, barrier_timeout=10)
+        stop.assert_called_once()
+        self.assertEqual([call.args[1] for call in http.call_args_list], ["GET", "GET"])
+        self.assertTrue(all(call.kwargs["token"] == "synthetic-session" for call in http.call_args_list))
+        self.assertFalse(any(b"synthetic-session" in p.read_bytes() for p in root.rglob("*") if p.is_file()))
+        self.assertEqual(result["worker_exit_code"], -9)
+        self.assertEqual(result["business_replay_count"], 0)
+        self.assertEqual(result["status"], "evidence_incomplete", result["recovery"]["errors"])
+        review = inspect_activity_recovery(root)
+        self.assertEqual(review["missing"], ["original post-delete verifier"])
+        self.assertEqual(review["interruption"]["worker_exit_code"], -9)
+        self.assertEqual([review[k] for k in ("api", "database", "cleanup")], ["passed"] * 3)
+        self.assertFalse((root / "verified-by-id.json").exists())
+        barrier = root / "activity-barrier.json"
+        original = json.loads(barrier.read_text())
+        for key in ("worker_pid", "attempt_id", "device_id", "request_id", "junit_sha256"):
+            altered = {**original, key: "other"}
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                supervisor.validate_confirmation(root, review["identity"], altered, original["worker_pid"])
+        write(root / "verified-by-id.json", result["db"])
+        self.assertEqual(inspect_activity_recovery(root)["status"], "failed")
 
     def test_reused_activity_only_allows_review(self):
         self.activity()

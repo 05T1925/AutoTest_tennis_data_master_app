@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import http.client
 import json
+from multiprocessing.connection import Connection
 import os
 from pathlib import Path
 import plistlib
@@ -27,7 +28,7 @@ from scripts.device_lock import DeviceBusy, claim_devices, device_fds, validate 
 from scripts.inspect_single_run import (
     ACTIVITY, FOREGROUND, UNREAD, UNREAD_STAGES, validate_chat_ui, validate_unread_ui,
 )
-from scripts.run_manifest import ManifestError
+from scripts.run_manifest import ManifestError, validate_junit_case
 from scripts.run_single_experiment import RunRecorder
 from scripts.send_foreground_fixture_message import (
     AlreadyPublished, SendError, fixture_lifecycle_directory, send_once, validate_fixture, write_receipt,
@@ -265,6 +266,9 @@ def check_empty_before_save(fixture, run_dir, metadata=None):
     rows, _ = read_activity_state(dsn, fixture["schema"], title=title)
     if rows:
         raise FlowError("activity_already_recorded")
+    path = activity_intent_path(fixture, "save")
+    if any(os.path.lexists(item) for item in (path.parent / "activity-arrivals.jsonl", run_dir.parent / "save-intent.json")):
+        raise FlowError("activity_save_requires_read_only_recovery")
     intent = {
         "run_id": fixture["run_id"], "schema": fixture["schema"], "title": title,
         "stage_dir": artifact_reference(run_dir), "outcome": "unknown",
@@ -278,7 +282,7 @@ def check_empty_before_save(fixture, run_dir, metadata=None):
         intent.update(contract_version=1, request_id=metadata.get("request_id"),
                       attempt_id=metadata.get("attempt_id"))
         intent["bundle_sha256"] = metadata["metro"]["bundle_sha256"]
-    write_private(activity_intent_path(fixture, "save"), intent)
+    write_private(path, intent)
 
 
 def check_open_prompt(folder, metadata, before):
@@ -299,6 +303,28 @@ def check_open_prompt(folder, metadata, before):
     require_junit_identity(prompt / "junit.xml", FLOWS["activity-delete"][0], metadata["device_id"])
     require_activity_row(json.loads((folder / "row.json").read_text()), before["run_id"])
     require_activity_dialog(json.loads((folder / "dialog.json").read_text()), before["run_id"])
+
+
+def wait_after_confirmation(run_dir, metadata, activity_id, env, token):
+    junit = (run_dir / "junit.xml").read_bytes()
+    validate_junit_case(junit, "activity-confirm-delete", "maestro/ios-activity-confirm-delete.yaml",
+                        device=metadata["device_id"])
+    # The supervisor uses the existing session only for GETs after the worker exits.
+    with Connection(int(env["ACTIVITY_RECOVERY_TOKEN_FD"]), readable=False) as channel:
+        payload = token.encode("utf-8")
+        if not 0 < len(payload) <= 4096:
+            raise FlowError("invalid_recovery_session")
+        channel.send_bytes(payload)
+    barrier_path = Path(env["ACTIVITY_RECOVERY_BARRIER"]).expanduser().absolute()
+    write_private(barrier_path, {
+        "stage": "after_confirm_before_verify", "run_id": metadata["run_id"], "activity_id": activity_id,
+        "request_id": metadata["request_id"], "attempt_id": metadata["attempt_id"], "worker_pid": os.getpid(),
+        "device_id": metadata["device_id"], "junit_sha256": hashlib.sha256(junit).hexdigest(), "replay_allowed": False,
+    })
+    deadline = time.monotonic() + int(env["ACTIVITY_RECOVERY_BARRIER_TIMEOUT"])
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+    raise FlowError("activity_recovery_barrier_timeout")
 
 
 def delete_activity(fixture, save_dir, activity_id, metadata, env, run_dir, open_prompt=None):
@@ -329,14 +355,6 @@ def delete_activity(fixture, save_dir, activity_id, metadata, env, run_dir, open
     if login.get("user", {}).get("user_id") != before["owner_user_id"]:
         raise FlowError("activity_owner_mismatch")
     token = login["access_token"]
-    token_path = env.get("ACTIVITY_RECOVERY_TOKEN_PATH")
-    if token_path:
-        # The supervisor consumes this private hand-off after SIGKILL. It is
-        # never copied into the run archive and is removed after recovery.
-        write_private(Path(token_path).expanduser().absolute(), {
-            "run_id": fixture["run_id"], "activity_id": activity_id,
-            "owner_user_id": before["owner_user_id"], "access_token": token,
-        })
     write_private(run_dir / "api-before.json", verify_profile_activity(port, token, before))
     require_single_booted_simulator(device, env)
     if not open_prompt:
@@ -368,18 +386,8 @@ def delete_activity(fixture, save_dir, activity_id, metadata, env, run_dir, open
         summary = run_maestro(ROOT / "maestro/ios-activity-confirm-delete.yaml", run_dir, env, device,
                               "activity-delete-confirm")
         metadata["junit_summary"] = summary
-        barrier = env.get("ACTIVITY_RECOVERY_BARRIER")
-        if barrier:
-            barrier_path = Path(barrier).expanduser().absolute()
-            write_private(barrier_path, {"run_id": fixture["run_id"], "activity_id": activity_id,
-                                         "stage": "after_confirm_before_verify", "request_id": metadata.get("request_id"),
-                                         "replay_allowed": False})
-            release = barrier_path.with_name(barrier_path.name + ".release")
-            deadline = time.monotonic() + int(env.get("ACTIVITY_RECOVERY_BARRIER_TIMEOUT", "300"))
-            while not release.exists():
-                if time.monotonic() >= deadline:
-                    raise FlowError("activity_recovery_barrier_timeout")
-                time.sleep(0.2)
+        if env.get("ACTIVITY_RECOVERY_BARRIER") and summary["status"] == "passed":
+            wait_after_confirmation(run_dir, metadata, activity_id, env, token)
     finally:
         # Even a timeout can follow a committed deletion. Only read from here.
         try:

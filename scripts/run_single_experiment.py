@@ -316,13 +316,17 @@ class RunRecorder:
                 relative = str(snapshot.relative_to(self.run_dir))
                 recorded = self.evidence["files"].get(relative)
                 require(recorded, "Missing original Activity arrival snapshot index.")
-                if recorded["sha256"] != hashlib.sha256(original).hexdigest():
+                previous = _read(snapshot)
+                require(recorded["sha256"] == hashlib.sha256(previous).hexdigest(),
+                        "Previously collected Activity arrival snapshot changed.")
+                require(original.startswith(previous), "Activity arrival history is not append-only.")
+                if previous != original:
                     # Activity arrivals can grow after the first save collect.
                     # Keep the first bytes as a separate immutable diagnostic,
                     # then publish the terminal arrival set for final recovery.
                     initial = self.run_dir / "activity-arrivals.initial.jsonl"
                     if not initial.exists():
-                        _replace(initial, _read(snapshot))
+                        _replace(initial, previous)
                         self._index(initial, source=snapshot)
                     _replace(snapshot, original)
                     self.evidence["files"].pop(relative, None)

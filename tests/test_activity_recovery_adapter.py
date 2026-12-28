@@ -47,7 +47,7 @@ def manifest(status="passed"):
     }
 
 
-def arrival_events(delete_count=1, delete_response=True):
+def arrival_events(delete_count=1, delete_response=True, *, activity_id=ACTIVITY_ID):
     create_id = "arrival-create"
     events = [
         {"run_id": RUN, "stage": "activity_arrival", "kind": "activity_arrival",
@@ -55,19 +55,19 @@ def arrival_events(delete_count=1, delete_response=True):
          "arrival_id": create_id, "request_id": "save-request", "activity_id": None},
         {"run_id": RUN, "stage": "activity_response", "kind": "activity_response",
          "operation": "create", "method": "POST", "endpoint": "/api/v1/tennis-activities",
-         "arrival_id": create_id, "http_status": 201, "activity_id": ACTIVITY_ID},
+         "arrival_id": create_id, "http_status": 201, "activity_id": activity_id},
     ]
     for index in range(delete_count):
         arrival_id = f"arrival-delete-{index}"
         events.append({"run_id": RUN, "stage": "activity_arrival", "kind": "activity_arrival",
                        "operation": "delete", "method": "DELETE",
-                       "endpoint": f"/api/v1/tennis-activities/{ACTIVITY_ID}", "arrival_id": arrival_id,
-                       "request_id": f"delete-request-{index}", "activity_id": ACTIVITY_ID})
+                       "endpoint": f"/api/v1/tennis-activities/{activity_id}", "arrival_id": arrival_id,
+                       "request_id": f"delete-request-{index}", "activity_id": activity_id})
         if delete_response or index:
             events.append({"run_id": RUN, "stage": "activity_response", "kind": "activity_response",
                            "operation": "delete", "method": "DELETE",
-                           "endpoint": f"/api/v1/tennis-activities/{ACTIVITY_ID}", "arrival_id": arrival_id,
-                           "http_status": 200, "activity_id": ACTIVITY_ID})
+                           "endpoint": f"/api/v1/tennis-activities/{activity_id}", "arrival_id": arrival_id,
+                           "http_status": 200, "activity_id": activity_id})
     return events
 
 
@@ -136,6 +136,14 @@ class ActivityRecoveryEvidenceTest(unittest.TestCase):
             result = evaluate_activity(self.root)
         self.assertEqual(result["status"], "evidence_incomplete")
         self.assertIn("save-binding.json", result["missing"])
+
+    def test_save_binding_cannot_borrow_another_request(self):
+        path = self.root / "save-binding.json"
+        write(path, {**json.loads(path.read_text()), "request_id": "foreign"})
+        with patch("scripts.activity_recovery_evidence.inspect_run", return_value=self.inspect_stub()):
+            result = evaluate_activity(self.root)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("save binding mismatch", result["errors"])
 
     def test_altered_earlier_receipt_blocks_inspection_and_append(self):
         with patch("scripts.activity_recovery_evidence.inspect_run", return_value=self.inspect_stub()):

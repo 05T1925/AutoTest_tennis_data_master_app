@@ -60,6 +60,30 @@ class ActivityFixtureArrivalTest(unittest.IsolatedAsyncioTestCase):
         self.app = AsyncMock()
         self.observed = observe_activity_requests(self.app, root, "abc123def456")
 
+    async def test_server_response_is_durable_when_final_body_becomes_visible(self):
+        endpoint = "/api/v1/tennis-activities/activity-1"
+
+        async def serve(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200})
+            await send({"type": "http.response.body", "body": b'{"tennis_activity_id":', "more_body": True})
+            await send({"type": "http.response.body", "body": b'"activity-2"}'})
+
+        async def observe(message):
+            events = [json.loads(line) for line in self.path.read_text().splitlines()]
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                self.assertEqual([row["activity_id"] for row in events], ["activity-1", "activity-2"])
+            else:
+                self.assertEqual(len(events), 1)
+
+        self.app.side_effect = serve
+        await self.observed({"type": "http", "method": "DELETE", "path": endpoint}, None, observe)
+
+    async def test_incomplete_response_leaves_only_the_arrival(self):
+        self.app.side_effect = ConnectionResetError()
+        with self.assertRaises(ConnectionResetError):
+            await self.observed({"type": "http", "method": "POST", "path": "/api/v1/tennis-activities"}, None, None)
+        self.assertEqual(json.loads(self.path.read_text())["stage"], "activity_arrival")
+
     async def test_create_and_delete_record_arrival_before_response_and_capture_identity(self):
         async def app(scope, receive, send):
             await send({"type": "http.response.start", "status": 201})
@@ -70,6 +94,7 @@ class ActivityFixtureArrivalTest(unittest.IsolatedAsyncioTestCase):
                              "headers": [(b"x-request-id", b"save-request")]}, None, AsyncMock())
         async def delete_app(scope, receive, send):
             await send(start)
+            await send({"type": "http.response.body", "body": b'{"tennis_activity_id":"activity-1"}'})
         self.app.side_effect = delete_app
         await self.observed({"type": "http", "method": "DELETE",
                              "path": "/api/v1/tennis-activities/activity-1", "headers": []}, None, AsyncMock())

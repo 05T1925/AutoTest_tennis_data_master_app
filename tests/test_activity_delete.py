@@ -132,6 +132,19 @@ class DeleteGuardTest(unittest.TestCase):
                 runner.check_empty_before_save(value, Path("artifacts"))
             write.assert_not_called()
 
+    def test_arrival_or_original_intent_prevents_resaving_even_if_no_row_is_visible(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        fixture = {"run_id": RUN, "schema": f"test_mobile_{RUN}", "database": "dedicated"}
+        with patch.object(runner, "local_database", return_value=("dsn", "dedicated")), \
+                patch.object(runner, "read_activity_state", return_value=([], 0)), \
+                patch.object(runner, "fixture_lifecycle_directory", return_value=root):
+            for name in ("activity-arrivals.jsonl", "save-intent.json"):
+                (root / name).touch()
+                with self.subTest(name=name), self.assertRaisesRegex(FlowError, "read_only_recovery"):
+                    runner.check_empty_before_save(fixture, root / "stage")
+                self.assertFalse((root / "activity-save-intent.json").exists())
+                (root / name).unlink()
+
     def test_delete_uses_two_observations_and_failed_confirmation_is_never_replayed(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             root = Path(directory).resolve()
@@ -164,8 +177,11 @@ class DeleteGuardTest(unittest.TestCase):
                 return {"status": "failed", "exit_code": 124}
 
             mocks["run_maestro"].side_effect = dispatch
-            args = (fixture, root, "one", meta, {}, root)
+            barrier = root / "barrier.json"
+            env = {"ACTIVITY_RECOVERY_BARRIER": str(barrier), "ACTIVITY_RECOVERY_BARRIER_TIMEOUT": "0"}
+            args = (fixture, root, "one", meta, env, root)
             self.assertEqual(runner.delete_activity(*args)["status"], "failed")
+            self.assertFalse(barrier.exists())
             self.assertEqual(meta["junit_summary"]["exit_code"], 124)
             self.assertEqual(json.loads((root / "database-after.json").read_text()), deleted)
             self.assertEqual(mocks["verify_profile_activity"].call_args.args[-1], deleted)
