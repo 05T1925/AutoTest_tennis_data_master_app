@@ -92,7 +92,8 @@ def _read(path: Path, limit=1024 * 1024) -> bytes:
     require(path.is_absolute() and ".." not in path.parts and path.resolve() == path,
             "Evidence paths must be local and may not follow links.")
     info = path.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+            and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600
             and 0 < info.st_size <= limit, "Evidence must be a nonempty bounded private file.")
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
         data = stream.read(limit + 1)
@@ -130,6 +131,8 @@ class Archive:
         require(path.parent.stat().st_uid == os.getuid() and not path.parent.stat().st_mode & 0o077,
                 "A private run directory is required.")
         self.folder = path.parent
+        # Older receipts use artifacts/... relative to the checkout that ran the flow.
+        self.checkout = next((p.parent for p in self.folder.parents if p.name == "artifacts"), ROOT)
         self.run_id = run_id
         self.root = root
         self.files = report["files"]
@@ -148,7 +151,7 @@ class Archive:
         path = Path(ref)
         require(".." not in path.parts, "Evidence escapes run directory.")
         if not path.is_absolute():
-            path = (ROOT if path.parts[0] == "artifacts" else self.folder) / path
+            path = (self.checkout if path.parts[0] == "artifacts" else self.folder) / path
         if external and not path.is_relative_to(self.folder):
             if self.root == DEFAULT_ROOT:
                 require(path.is_relative_to(ROOT / "artifacts/backend/fixture-lifecycle" / self.run_id)
@@ -627,7 +630,7 @@ def inspect_run(run_id: str, *, root: Path | None = None, manifest_path: Path | 
         return report
     check("fixture", checks.fixture_log)
     stages_ok = check("attempts", checks.stages)
-    if checks.task != ACTIVITY and (archive.version >= 2 or archive.current):
+    if archive.version >= 2 or (archive.current and checks.task != ACTIVITY):
         check("arrivals", checks.message_arrivals)
     if checks.task == ACTIVITY:
         if stages_ok and check("ui", checks.activity):

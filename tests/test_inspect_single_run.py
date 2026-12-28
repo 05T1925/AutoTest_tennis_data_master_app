@@ -428,6 +428,22 @@ class InspectSingleRunTest(unittest.TestCase):
         self.seal()
         self.assertEqual(self.inspect()["status"], "failed")
 
+    def test_repo_relative_activity_receipt_uses_the_selected_archive_checkout(self):
+        checkout = self.root
+        self.root = checkout / "artifacts/ios-run"
+        self.run = self.root / "selected"
+        self.activity(new=True)
+        path = self.run / "save-intent.json"
+        marker = json.loads(path.read_text())
+        stage = Path(marker["stage_dir"]).relative_to(checkout)
+        write(path, {**marker, "stage_dir": str(stage)})
+        self.seal()
+        result = self.inspect()
+        self.assertEqual(result["status"], "passed", result["errors"])
+        write(path, {**marker, "stage_dir": str(Path("artifacts/ios-run/other") / stage.name)})
+        self.seal()
+        self.assertEqual(self.inspect()["status"], "failed")
+
     def test_saved_activity_without_prepare_is_not_a_complete_new_run(self):
         self.activity(new=True)
         self.manifest["stages"].pop(0)

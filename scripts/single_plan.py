@@ -101,7 +101,7 @@ FEATURES = {
     },
     "archive.inspect": {
         "sources": ["scripts/run_manifest.py", "scripts/inspect_single_run.py", "scripts/single_plan.py",
-                    "scripts/run_single_experiment.py", "tests/test_single_plan.py"],
+                    "scripts/run_single_experiment.py", "tests/test_single_plan.py", "tests/test_inspect_single_run.py"],
         "scope": "offline",
         "preconditions": ["private archive and unambiguous run ID"],
         "expected": "Recheck Activity and foreground archives with original failures, recovery and independent cleanup.",

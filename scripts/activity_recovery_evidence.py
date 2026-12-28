@@ -142,17 +142,18 @@ def read_arrivals(root, identity, *, raw=None):
     events = []
     arrivals = []
     responses = []
-    seen = set()
+    by_id = {}
+    response_by_id = {}
     for line in raw.splitlines():
         event = parse_json(line)
-        require(event.get("run_id") == identity["run_id"], "foreign Activity arrival")
+        require(isinstance(event, dict) and event.get("run_id") == identity["run_id"], "foreign Activity arrival")
         stage = event.get("stage")
         require(stage in {"activity_arrival", "activity_response"}, "invalid Activity arrival stage")
         event_id = event.get("arrival_id")
         require(isinstance(event_id, str) and event_id, "Activity arrival ID missing")
         if stage == "activity_arrival":
-            require(event_id not in seen, "duplicate Activity arrival ID")
-            seen.add(event_id)
+            require(event_id not in by_id, "duplicate Activity arrival ID")
+            by_id[event_id] = event
             operation = event.get("operation")
             require(operation in {"create", "delete"}, "invalid Activity arrival operation")
             expected_path = "/api/v1/tennis-activities" if operation == "create" else None
@@ -162,21 +163,22 @@ def read_arrivals(root, identity, *, raw=None):
                 require(event.get("endpoint") == expected_path and event.get("activity_id") is None,
                         "Activity create path mismatch")
             else:
-                require(isinstance(event.get("endpoint"), str) and event["endpoint"].startswith(
-                    "/api/v1/tennis-activities/"), "Activity delete path mismatch")
-                _activity_id(event.get("activity_id"), "Activity delete arrival activity_id")
+                target = _activity_id(event.get("activity_id"), "Activity delete arrival activity_id")
+                require(event.get("endpoint") == f"/api/v1/tennis-activities/{target}", "Activity delete path mismatch")
             arrivals.append(event)
         else:
-            require(event_id in seen, "Activity response has no arrival")
-            require(event_id not in {item.get("arrival_id") for item in responses},
-                    "duplicate Activity response")
+            require(event_id in by_id, "Activity response has no arrival")
+            require(event_id not in response_by_id, "duplicate Activity response")
+            request = by_id[event_id]
+            require(all(event.get(k) == request[k] for k in ("operation", "method", "endpoint")),
+                    "Activity response does not match its request")
             require(type(event.get("http_status")) is int and 100 <= event["http_status"] <= 599,
                     "Activity response status missing")
             if event.get("activity_id") is not None:
                 _activity_id(event.get("activity_id"), "Activity response activity_id")
             responses.append(event)
+            response_by_id[event_id] = event
         events.append(event)
-    response_by_id = {event["arrival_id"]: event for event in responses}
     unpaired = [event["arrival_id"] for event in arrivals if event["arrival_id"] not in response_by_id]
     create = [event for event in arrivals if event["operation"] == "create"]
     delete = [event for event in arrivals if event["operation"] == "delete"]
@@ -204,19 +206,24 @@ def _check_arrivals(summary, activity_id, *, complete):
         if responses:
             response = responses[0]
             require(response.get("http_status") == 201, "Activity create HTTP status mismatch")
-            if response.get("activity_id") is not None:
-                require(response["activity_id"] == activity_id, "Activity create ID mismatch")
+            if activity_id is not None:
+                require(response.get("activity_id") == activity_id, "Activity create ID mismatch")
     if summary["delete_count"] == 1:
+        require(summary["arrivals"][-1].get("activity_id") == activity_id and activity_id is not None,
+                "Activity delete target or order mismatch")
         responses = summary["delete_responses"]
         if responses:
             response = responses[0]
             require(response.get("http_status") == 200, "Activity delete HTTP status mismatch")
             require(response.get("activity_id") == activity_id, "Activity delete ID mismatch")
     if complete:
+        require(activity_id is not None, "missing Activity ID")
         require(summary["create_count"] == 1 and summary["delete_count"] == 1,
                 "Activity create/delete arrival count mismatch")
         require(len(summary["create_responses"]) == len(summary["delete_responses"]) == 1,
                 "Activity response receipt missing")
+        require([event["stage"] for event in summary["events"]] == ["activity_arrival", "activity_response"] * 2,
+                "Activity response order mismatch")
     return True
 
 
@@ -260,10 +267,6 @@ def evaluate_activity(root, *, lookup=None, cleanup_observation=None):
         report["database"] = inspect.get("database", "unknown")
         report["cleanup"] = inspect.get("cleanup", "unknown")
         summary = read_arrivals(root, identity)
-        report["arrivals"] = {key: summary[key] for key in
-                              ("present", "raw_sha256", "create_count", "delete_count", "response_count", "unpaired")}
-        _check_arrivals(summary, activity_id, complete=False)
-        report["write_count"] = summary["create_count"] + summary["delete_count"]
         cleanup_file = root / "cleanup.json"
         cleanup_value = None
         if cleanup_file.is_file():
@@ -278,31 +281,41 @@ def evaluate_activity(root, *, lookup=None, cleanup_observation=None):
                 # that historical run without replacing its original snapshot.
                 fixture_log = manifest.get("fixture", {}).get("fixture_log")
                 lifecycle = Path(fixture_log).expanduser() if isinstance(fixture_log, str) else None
-                lifecycle_arrivals = lifecycle.with_name(ARRIVALS) if lifecycle else None
-                if (lifecycle_arrivals and lifecycle_arrivals.is_file()
-                        and not lifecycle_arrivals.is_symlink()
-                        and lifecycle_arrivals.stat().st_mode & 0o077 == 0):
-                    external = read_arrivals(root, identity, raw=lifecycle_arrivals.read_bytes())
+                if (summary["create_count"] == 1 and summary["delete_count"] == 0 and lifecycle
+                        and lifecycle.is_absolute() and lifecycle.parts[-5:] == (
+                            "artifacts", "backend", "fixture-lifecycle", identity["run_id"], "fixture.log")):
+                    raw = read_local(lifecycle.parent, ARRIVALS)
+                    require(raw.startswith(read_local(root, ARRIVALS)), "Activity arrival prefix changed")
+                    external = read_arrivals(root, identity, raw=raw)
                     if external["raw_sha256"] == cleanup_value.get("activity_arrivals_sha256"):
                         summary = external
                         report["arrival_source"] = "fixture_lifecycle_legacy"
+        elif manifest.get("status") == "passed":
+            report["missing"].append("cleanup.json")
+        report["arrivals"] = {key: summary[key] for key in
+                              ("present", "raw_sha256", "create_count", "delete_count", "response_count", "unpaired")}
+        report["write_count"] = summary["create_count"] + summary["delete_count"]
+        _check_arrivals(summary, activity_id, complete=False)
+        if cleanup_value:
             require(cleanup_value.get("activity_create_count") == summary["create_count"]
                     and cleanup_value.get("activity_delete_count") == summary["delete_count"]
                     and cleanup_value.get("activity_arrivals_sha256") == summary["raw_sha256"],
                     "cleanup Activity arrival snapshot mismatch")
-        elif manifest.get("status") == "passed":
-            report["missing"].append("cleanup.json")
-        report["arrivals"] = {key: summary[key] for key in
-                                  ("present", "raw_sha256", "create_count", "delete_count",
-                                   "response_count", "unpaired")}
-        report["write_count"] = summary["create_count"] + summary["delete_count"]
         for name, action in (("save-intent.json", "save"), ("delete-intent.json", "delete")):
             path = root / name
             if path.is_file():
                 intent = _json(root, name)
                 validate_intent(intent, identity, action, activity_id)
+                if intent.get("contract_version") == 1:
+                    stage = "activity-save-detail" if action == "save" else "activity-delete"
+                    attempts = [entry for entry in manifest["stages"] if entry["stage"] == stage
+                                and entry["attempt_id"] == intent["attempt_id"]]
+                    require(len(attempts) == 1 and attempts[0]["request_id"] == identity["request_id"],
+                            action + " intent does not match a recorded attempt")
+                    require(all(intent.get(k) == identity[k] for k in ("api_origin", "autotest_commit", "product_commit")),
+                            action + " intent source mismatch")
                 report[action + "_intent"] = {"path": name, "sha256": digest(read_local(root, name))}
-            elif action == "delete" and summary["delete_count"]:
+            elif summary["delete_count" if action == "delete" else "create_count"]:
                 report["missing"].append(name)
         binding_path = root / "save-binding.json"
         if binding_path.is_file():
@@ -335,7 +348,7 @@ def evaluate_activity(root, *, lookup=None, cleanup_observation=None):
             report["database"] = "passed" if state == "activity_soft_deleted" else report["database"]
             if state == "activity_soft_deleted":
                 report["api"] = "passed" if lookup.get("detail_status") == 404 else report["api"]
-        complete = (manifest.get("status") == "passed" and inspect.get("status") == "passed"
+        complete = (not report["missing"] and manifest.get("status") == "passed" and inspect.get("status") == "passed"
                     and cleanup_value is not None
                     and report["ui"] == report["api"] == report["database"] == report["cleanup"] == "passed")
         if complete:
@@ -343,11 +356,6 @@ def evaluate_activity(root, *, lookup=None, cleanup_observation=None):
             report.update(status="passed", evidence="passed", next_action="archive_only")
         elif manifest.get("status") in {"failed", "inconclusive"}:
             report["status"] = "failed"
-        elif summary["delete_count"] > 1 or summary["create_count"] > 1:
-            report["status"] = "failed"
-            report["errors"].append("duplicate Activity business arrival")
-        elif lookup is not None and report.get("database") == "passed":
-            report["status"] = "evidence_incomplete"
         return report
     except (ActivityRecoveryError, OSError, ValueError, TypeError, KeyError) as error:
         report["status"] = "failed" if isinstance(error, ActivityRecoveryError) else "manual_review_required"
@@ -359,28 +367,37 @@ def _history(root):
     directory = root / RECOVERY_DIRECTORY
     if not directory.exists():
         return []
+    local_root(directory)
     paths = sorted(directory.glob("[0-9][0-9][0-9][0-9][0-9][0-9].json"))
     if [path.stem for path in paths] != [f"{index:06d}" for index in range(1, len(paths) + 1)]:
         raise ActivityRecoveryError("Activity recovery receipt sequence mismatch")
     values = []
-    for path in paths:
+    previous = None
+    for index, path in enumerate(paths, 1):
         value = parse_json(read_local(root, f"{RECOVERY_DIRECTORY}/{path.name}"))
+        require(isinstance(value, dict) and value.get("recovery_count") == index
+                and value.get("replay_allowed") is False and "previous_receipt_sha256" in value
+                and value["previous_receipt_sha256"] == previous, "Activity recovery receipt chain mismatch")
+        previous = digest(canonical(value))
         values.append(value)
     return values
 
 
-def inspect_activity_recovery(root, *, lookup=None, cleanup_observation=None):
-    root = local_root(root)
-    prior = _history(root)
+def _review(root, prior, lookup, cleanup_observation):
     report = evaluate_activity(root, lookup=lookup, cleanup_observation=cleanup_observation)
     for item in prior:
         require(item.get("run_id") == report.get("run_id") and item.get("manifest_sha256") == report.get("manifest_sha256"),
                 "Activity recovery original snapshot changed")
     if prior and report.get("status") == "passed" and any(item.get("status") != "passed" for item in prior):
-        report["status"] = "manual_review_required"
+        report.update(status="manual_review_required", evidence="incomplete", next_action="read_only_review")
         report["errors"].append("prior Activity recovery was incomplete or uncertain")
     report["recovery_count"] = len(prior)
     return report
+
+
+def inspect_activity_recovery(root, *, lookup=None, cleanup_observation=None):
+    root = local_root(root)
+    return _review(root, _history(root), lookup, cleanup_observation)
 
 
 def recover_activity(root, *, lookup=None, lookup_receipt=None, cleanup_observation=None):
@@ -390,10 +407,7 @@ def recover_activity(root, *, lookup=None, lookup_receipt=None, cleanup_observat
         prior = _history(root)
         if lookup_receipt:
             lookup = _json(root, lookup_receipt)
-        report = evaluate_activity(root, lookup=lookup, cleanup_observation=cleanup_observation)
-        if prior and report.get("status") == "passed" and any(item.get("status") != "passed" for item in prior):
-            report["status"] = "manual_review_required"
-            report["errors"].append("prior Activity recovery was incomplete or uncertain")
+        report = _review(root, prior, lookup, cleanup_observation)
         report.update(recovery_count=len(prior) + 1, recovered_at=now(), previous_receipt_sha256=(
             digest(canonical(prior[-1])) if prior else None))
         report["exit_code"] = int(report["status"] != "passed")
