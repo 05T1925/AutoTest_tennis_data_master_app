@@ -1,53 +1,64 @@
-# Activity 恢复下一阶段提示语
+# 任务 C · iOS Activity 正常对照与删除确认后中断验收
 
-继续使用分支 `codex/activity-recovery-adapter`，当前代码提交为 `bb218600f82cf3f78607bb0f58b05ebb22359b76`。产品仓 `/Users/lwt/Desktop/tennis_data_master_app` 只读，保持 `206b5e9609143fb49fcc2b9ab71b206c05ce1907` 和既有工作区状态。不要重放任何已有 run 的保存或删除。
+请在本机直接完成这一个任务。按顺序执行复核、必要的最小修复、测试、干净提交上的两场设备实测、收尾审计和专项分支推送。沿用任务 B 的运行器。两个场景共用同一套执行代码，各用全新的 fixture 和 run_id，先做正常对照，再做中断。交付后等我提供执行报告再规划下一项。
 
-## 目标
+## 起点
 
-使用全新 fixture、全新 run_id 和一个可证明的干净 iOS Simulator，完成一次 Activity 正常保存及安全删除。固定 Maestro 在最终删除确认成功、原始 verifier 开始前发布 `after_confirm_before_verify` 屏障。父进程只终止停在该屏障的本轮 worker，随后执行独立只读 API/数据库 recovery 和 cleanup。
+- 工作树 `/Users/lwt/Desktop/AutoTest-activity-recovery-adapter`，分支 `codex/activity-recovery-adapter`。先读 `AGENTS.md`、`docs/ACTIVITY_RECOVERY_ACCEPTANCE.md`、`README.md` 中单设备 fixture 部分和真实入口的 `--help`。核对当前分支、工作区、远端 SHA 与 `68346529ebafb6d04ec88b202c5140b89e2662fa` 的祖先关系，使用含最新交接文档的分支尖端。保留并发工作。主仓及其他专题分支仅供只读对照。
+- 产品 `/Users/lwt/Desktop/tennis_data_master_app` 只读，交接 SHA `206b5e9609143fb49fcc2b9ab71b206c05ce1907`。记录真实 HEAD、状态和本机网络配置摘要。若版本有变化，先核查登录、Profile、创建页、API 契约及三个 testID。网络配置只写入本次临时隔离产品工作树，确保同版本 backend、shared、cv 和 app 齐备。
+- 历史 `bc7f3da04ad2` 的设备 manifest 为 `884c5d3`。`3d0617d43f3b` 验证了真实 API、数据库和进程中断，UI 使用替身。两者仅供离线复核。旧 run、intent、fixture、截图和 verifier 全部只读。
 
-结果必须明确区分正常业务状态和证据完整度。预期 worker 退出码为 `-9`，创建 POST 和删除 DELETE 各到达 1 次，恢复新增业务写入为 0，原始 verifier 缺口保留，整体状态为 `evidence_incomplete`。
+## 验证设备与游客会话
 
-## 进入条件
+1. 核对工作树与监听端口。8003、55499 曾由来源不明的服务占用。为本次分配空闲回环端口，启动独立 PostgreSQL 17、专用 `tennis_mobile_e2e_*` 空库及与产品配置一致的 Metro。记录自建 PID、进程启动信息、端口、数据目录、临时根与对应 run。让持有进程覆盖完整设备实验，收尾只处理已验证归属的资源。
+2. 固定 Maestro CLI 2.14.0、JDK 17、Expo Go 54.0.7、SDK 54。优先 `Tennis-AutoTest-A`，UDID `C5EBAF30-0E57-4B25-9002-8E504B8EF86B`，iOS 27.0。在跨 checkout 锁内复查唯一 Booted、设备名、runtime 与实际命令通道。保存新清单供 `single_plan.py doctor --inventory ... --device ...` 使用。doctor 只核对工具与快照，实际版本、模拟器页面树、会话和 bundle 由运行时另行验证。
+3. 先核对 `ios-target.cjs` 与 `metro_identity` 中项目根、API origin、SDK、bundle 字节及 SHA-256。若停在 Development Servers，借鉴 `scripts/run-ios-smoke.sh` 的定向打开方式，在锁内仅打开已验证项目的 `exp://127.0.0.1:<本轮 Metro 端口>`。等待新鲜 hierarchy，检查系统弹窗、Developer Menu、Bottom Sheet、首页和创建入口。仅允许语义明确且唯一的控件，拒绝背景节点、坐标猜测、无界等待和重复业务操作。
+4. 每场从稳定的游客状态开始。先在“我的”确认“登录后使用我的页”和“登录 / 注册”，再返回首页确认“推荐”和创建入口。`AuthProvider.tsx` 启动时可能先恢复旧账号再异步回查，冷启动或 Booted 单独不足以证明游客。若有旧会话，只有设备、历史收据和当前页面共同证明为可处置的专用合成会话时，才允许经“我的 → 打开功能菜单 → 设置 → 退出登录”退出。确认弹窗需核对正文、取消及容器内唯一确认按钮，前后留树和截图。账号归属不明时保护现有状态，优先使用可独占的干净测试环境，禁止清除未知账号、Keychain 或抹除已有模拟器。连续两次观察确认游客后方可开始 prepare。
+5. 如果需要修复准备流程，只改 AutoTest 的相关定位、状态判断或诊断，补充旧会话、同名弹窗、遮罩和超时反例。复用 `scripts/device_lock.py`，各阶段使用原有锁，避免外层重复占用。准备失败须记录首个失败、实际到达数和独立 cleanup。若起点仍无法证明，完成离线可验证部分并准确交付阻塞证据，禁止盲目产生更多 fixture。
 
-1. `single_plan.py plan` 对本轮改动返回 `unmapped=[]`，`execution=not_run`。
-2. `single_plan.py doctor` 读取一份新保存的设备清单，确认只有唯一 Booted 的 `Tennis-AutoTest-A`，UDID、iOS runtime、Expo Go、SDK、Java 17、Maestro 2.14.0 和 Metro bundle 均匹配。
-3. 当前页面不在 Expo Go Developer Servers、系统弹窗、Bottom Sheet 或上一账号的已认证业务页面。页面 hierarchy 必须能证明合成 A 的会话和目标入口。
-4. 新 fixture 的 schema、fixture 文件、owner、API origin 和设备锁均由本轮独占。保存前检查同 run 没有 `activity-save-intent.json`、`save-intent.json`、Activity 到达记录或已有对象。
-5. 产品 HEAD、AutoTest HEAD、Metro bundle SHA-256、设备身份和所有 flow/source 摘要写入新 manifest。
+两场间优先在第一场服务仍可用时，通过产品正常退出路径清理本轮合成 A 的会话。先封存原始删除后证据，再单独记录退出动作和游客状态。若关闭了第一场服务，按第 4 条的归属要求重新核对会话。区分账号登录与登出请求、Activity 创建与删除请求。中断后的恢复期间只允许只读业务查询。
 
-如果任一进入条件不可证明，停止所有业务写操作，保留诊断 hierarchy、截图、JUnit、fixture lifecycle 和 cleanup 收据。
+## 固定版本并执行
 
-## 执行顺序
+将 `PY` 指向本机既有 Python 3.11 解释器，可直接使用 `/Users/lwt/Desktop/AutoTest/.venv/bin/python`。在仓库根设置 `PYTHONPATH=.` 和 `umask 077`。运行专项、全量 unittest、编译、入口帮助、Bash、Node、Maestro check-syntax 与 diff 检查。对本轮受影响的实现、测试和 flow 使用 `single_plan.py plan --changed ...`，检查 `unmapped=[]` 并记录 `execution=not_run`。先提交测试通过的执行代码，再从干净 HEAD 开始设备运行。记录每场实际 AutoTest SHA、产品 SHA、source_hashes、设备、bundle、request_id、run_id、owner、fixture PID 与 schema。发生执行代码变更时，重新评估并以新 run 补齐同版本对照。
 
-1. 先运行替身和静态检查，确认 recovery contract、supervisor 屏障、重复 DELETE、响应丢失、错误 owner、错 ID、错设备、超时和 cleanup 中断反例仍严格失败。
-2. 启动新的专用 fixture，记录 run_id、request_id、schema、owner、API origin 和 fixture PID。不要复用 `bc7f3da04ad2` 或任何历史 run。
-3. 用固定 Maestro 完成 `activity-prepare` 和 `activity-save-detail`。保存前写入不可覆盖的 save intent。成功后只从同一 run 的 create receipt、owner、标题和只读 verifier 绑定唯一 Activity ID。
-4. 完成 `activity-open-profile` 和 `activity-open-training`。在 `我的 → 内部训练` hierarchy 中锁内核对精确标题、owner 归属、唯一行和行内启用的 `profile.activity.delete`。禁止把底部 mock `训练` tab 当作后端列表。
-5. 打开删除弹窗，保存行 hierarchy、截图和弹窗 hierarchy。核对弹窗标题、不可恢复语义、取消控件、唯一确认删除控件和同一 Activity ID。若目标聚合、标题多条、控件不唯一或设备断连，停止。
-6. 最终确认前原子写入 delete intent，绑定 save intent、run_id、request_id、owner、Activity ID、设备、bundle、源码摘要，并固定 `retryTapIfNoChange=false`。
-7. 用 supervisor 启动本轮唯一 delete worker。worker 完成最终确认后必须在 `after_confirm_before_verify` 屏障停住，不能先运行删除后的 API/DB verifier。父进程只对该 PID 发送一次 `SIGKILL`，记录真实退出码 `-9`。
-8. worker 被终止后，父进程只做同一 fixture 和同一身份的有界 GET 及只读数据库查询。核对详情 404、`TENNIS_ACTIVITY_NOT_FOUND`、Profile 列表匹配 0、同一数据库原行 `deleted_at` 非空和 0 个视频。禁止重新登录、再次点删除、再次 POST/DELETE 或替换原始 verifier。
-9. 停止 fixture，独立运行 `check-cleanup`，核对 schema、临时文件、fixture 进程和适用设备锁。恢复收据和 cleanup 收据分开写入，原始阶段收据、JUnit、hierarchy、截图和缺失 verifier 原样保留。
-10. 对 run 运行两个新进程的 `activity_recovery_adapter.py inspect/recover`。任何原始缺口、未知结果或恢复历史都必须保留，`replay_allowed` 必须为 `false`。
+每场用全新私有目录 `RUN_ARTIFACTS`。按 README 配置 `APP_REPO`、`TENNIS_API_ENV=development`、`TENNIS_APP_NETWORK_CONFIG`、私有 `TENNIS_MOBILE_TEST_DSN`、`IOS_METRO_PORT`、`IOS_DEVICE_ID`、`JAVA_HOME` 与 `MAESTRO_BIN`。本轮 `FIXTURE_FILE` 取自当前 fixture 的启动输出。通过 `scripts/run_ios_expo_go_fixture_flow.py` 和固定 Maestro 顺序执行以下共同步骤。
 
-## 通过条件
+1. `activity-prepare` 从游客登录门禁进入，只用当前 fixture 合成 A。校验私有无视频练习、精确标题 `AutoTest private practice <run_id>`、`activity.title-input` 和 `activity.save`。合成凭据仅供本机运行，不得写入公开日志。
+2. 保存前核对生命周期目录、run 目录和数据库，确认没有原有 intent、Activity 到达或同名记录。执行一次 `activity-save-detail`，检查 JUnit、保存 intent、create-receipt、save-binding、201 返回的 ID、owner 及只读数据库唯一记录。将真实保存阶段目录和该 ID 传给后续步骤。
+3. `activity-open-profile` → `activity-open-training`。仅当新树证明处于游客个人页且身份可核实时使用既有 `activity-profile-login`。在“我的”核对 `Mobile A <run_id>`、内部带图标的“训练”、精确标题唯一行及行内唯一启用的 `profile.activity.delete`。排除底部 mock 训练页和统计数字。确认弹窗时核对标题、不可恢复提示、取消及确认控件。点击开关保持 `retryTapIfNoChange=false`。
 
-- create arrival count 恰好 1，HTTP 201，返回的 Activity ID 与保存 binding 一致。
-- delete arrival count 恰好 1，HTTP 200，路径中的 Activity ID 与保存 binding 一致。
-- worker 的退出码为 `-9`，故障注入点确实是 `after_confirm_before_verify`。
-- recovery 只读查询确认同一 Activity ID 已软删除，恢复新增业务写入为 0。
-- 原始 verifier 尚未完成这一事实被保留，整体为 `evidence_incomplete`，不能升级为 `passed`。
-- 独立 cleanup 通过，且不覆盖原始收据。
+### 场景 1 · 正常对照
 
-## 停止条件
+仅本场经标准 runner 运行一次 `activity-delete --save-dir "$SAVE_DIR" --activity-id "$ACTIVITY_ID"`。核对创建和删除到达各一次、201 和 200、同一 ID，详情删除后 404 且错误码 `TENNIS_ACTIVITY_NOT_FOUND`，Profile HTTP 200 且目标 1 → 0，数据库同一原行 `deleted_at` 非空、视频 0。保留正常删除后证据，按上文完成会话交接，再停止专属 fixture。用启动时的原始 TMPDIR 做独立清理回读，仅在目标文件尚未生成时创建 cleanup 收据。
 
-目标 Activity 不唯一、owner 或设备不匹配、fixture identity 不匹配、历史 intent 已存在、服务端到达数异常、响应状态未知、Simulator 断连、页面控件聚合、worker 未停在屏障或退出码不是 `-9` 时，停止写操作。只做有界只读恢复和清理，保留首个失败。
+~~~bash
+"$PY" -B adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO" \
+  check-cleanup "$RUN_ID" --tmp-root "$FIXTURE_TMP_ROOT" --output "$RUN_ARTIFACTS/cleanup.json"
+"$PY" -B scripts/run_single_experiment.py finalize --manifest "$RUN_ARTIFACTS/manifest.json"
+"$PY" -B scripts/activity_recovery_adapter.py inspect "$RUN_ARTIFACTS"
+"$PY" -B scripts/activity_recovery_adapter.py recover "$RUN_ARTIFACTS"
+~~~
 
-## 覆盖边界
+每一步成功后再继续。预期退出码均为 0，原始 verifier、UI、API、数据库、cleanup 完整。正常对照通过后再开展下一场。
 
-固定 Maestro CLI 负责 UI 操作和 JUnit。API probe 与数据库 verifier 负责业务真值。supervisor 负责进程中断和资源回收。脚本化 Agent CLI 与 Agent MCP 不得代替固定 Maestro，也不得取得业务写入权限。Node、Python、Bash 和 Maestro syntax 检查只代表静态或替身层证据。
+### 场景 2 · 删除确认后的中断
+
+重新证明游客起点，使用第二个全新 fixture 和新 run 执行共同步骤，停在已验证的内部训练列表。此处直接交给 supervisor，由它启动唯一 delete worker。不得先手动执行 activity-delete、开弹窗或点确认。`FIXTURE_PID` 取自本轮 fixture.log 的 serving 事件且必须持有该 loopback 端口，启动方负责及时回收 fixture 子进程。
+
+~~~bash
+"$PY" -B scripts/activity_recovery_supervisor.py \
+  --app-repo "$APP_REPO" --fixture "$FIXTURE_FILE" \
+  --manifest "$RUN_ARTIFACTS/manifest.json" --device "$IOS_DEVICE_ID" \
+  --save-dir "$SAVE_DIR" --activity-id "$ACTIVITY_ID" --fixture-pid "$FIXTURE_PID"
+~~~
+
+沿用动态预算。要求确认 JUnit 成功，worker 在 `after_confirm_before_verify` 停住，父进程按同一 run、request、attempt、设备、PID、对象和 JUnit 摘要验证后只终止该 worker。保留真实退出码 `-9`、原始 attempt=started、屏障和缺失的原始删除后 verifier。恢复仅复用管道会话做 GET 和只读数据库查询，禁止重新登录、再次 POST/DELETE、补写原始 verifier、强制 finalize 或覆盖历史收据。
+
+supervisor 自行停止已验证的 fixture、执行独立 cleanup 并追加恢复收据。检查 `activity-before-recovery.json`、最终到达日志和 cleanup 摘要，要求创建和删除各一次、响应各一次、无未配对、恢复新增业务写入 0，API/数据库终态与正常对照相同。核对 schema、临时文件、fixture/worker 与设备锁。已有 cleanup 时只读复核，启动或交接失败则由外层对持有的资源兜底，保留 supervisor 与 cleanup 各自的失败收据。
+
+用独立进程执行 `activity_recovery_adapter.py inspect "$RUN_ARTIFACTS"` → `recover` → `inspect`。逐条保留 JSON 和退出码，预期 supervisor 和三次复核均退出 1。只有同时满足 `status=evidence_incomplete`、唯一缺口为 `original post-delete verifier`、`errors=[]`、`replay_allowed=false`、业务回查和 cleanup 通过，以及原件摘要一致，才可判定故障注入符合预期。复核不得因为 exit 1 提前跳过清理或把其他错误当预期结果。
 
 ## 交付
 
-验收文档必须报告新 run_id、Activity ID、owner、设备、产品和 AutoTest SHA、bundle 摘要、create/delete 到达数、HTTP、UI、API、DB、recovery、cleanup、worker 退出码、首个失败、未执行项、证据路径和清理结果。设备收据的实际源码版本必须与最终提交逐字段比对，版本不同则单独标记，不能把旧收据写成最终提交的设备通过。
+在同一分支追加验收记录，列出两场各自的设备版本、源码与 bundle 身份、动作和请求次数、各层结果、首个失败及未执行项、端口与资源归属、私有证据路径。核对产品工作区和配置摘要，检查暂存区敏感信息。仅提交 AutoTest 本任务改动，使用 `05T1925 <188855832+05T1925@users.noreply.github.com>` 的 author 和 committer，按批正常推送到 `origin/codex/activity-recovery-adapter` 并回读远端 SHA。保留原分支历史，原始证据、公司材料及本地配置留在私有目录。最终给出两场验收表、GitHub 提交链接和剩余缺口。

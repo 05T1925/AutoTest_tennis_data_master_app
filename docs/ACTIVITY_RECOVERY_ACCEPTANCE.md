@@ -109,6 +109,41 @@ post-commit 现场 fixture `249258c36336` 只完成 `prepared`、`seeded`、`ser
 
 当前分支工作区在文档提交前只包含本轮文档和 `single_plan.py` 映射改动。产品工作区保持原样。Metro 8003 和 PostgreSQL 55499 进程仍在运行，因无法证明它们只属于本轮且可能服务其他并行现场，没有强制终止。
 
+## 2026-12-28 任务 B 复检补充
+
+复检从 `e6169a4` 开始。`f573c3c` 修复跨工作树的相对路径解析，校验恢复收据前序摘要、保存绑定和请求响应身份。`68346529ebafb6d04ec88b202c5140b89e2662fa` 加固确认屏障、进程归属、恢复会话传递、到达日志及清理。产品版本为 `206b5e9609143fb49fcc2b9ab71b206c05ce1907`。
+
+### 隔离 API 实验
+
+首次临时产品导出缺少后端所需的 CV 模块，fixture 启动失败。随后 `9a6d8e1b8606` 创建和删除分别返回 201、200，客户端立即读取到达日志时遇到 `EvidenceError`。两个失败目录保存在 `artifacts/backend/review-activity-readback-chbzzfe4/` 和 `artifacts/backend/review-activity-readback-23l1sz5g/`。各自的 API 和 PostgreSQL 端口已关闭，临时目录已移除。
+
+fixture 现在收到完整的 ASGI 末块后，先持久化应用生成的响应元数据，再向下游发送该块。响应记录证明服务端生成了结果，客户端是否收到响应仍由调用方确认。分块未结束时保留未配对请求。删除目标取自请求路径，响应对象 ID 独立取自响应体。保存阶段的原始快照与生命周期日志必须满足字节前缀关系。
+
+修正后的隔离 API 实验 `b795807ce263` 使用 `f573c3c` 加当时工作树改动。POST 和 DELETE 各 1 次，HTTP 201、200，详情 404，列表匹配从 1 降至 0，同一 ID 唯一原行软删除，视频数 0，回查新增写入 0。独立清理确认 schema、fixture 文件、API 和临时集群均已释放。私有收据为 `artifacts/backend/review-activity-readback-m26750hq/result.json`。
+
+### 提交 6834652 的中断联调
+
+在干净代码提交上运行了 UI 替身、真实 Python worker、产品 HTTP 服务和 PostgreSQL 17 联调。临时驱动在设备边界替换 Maestro 命令、截图和 hierarchy，使用虚构设备标识和模拟 Metro 元数据。保存与确认边界调用本机隔离产品 API。实际执行了阶段登记、intent、删除 worker、管道交接、屏障检查、进程终止、恢复查询、归档和清理。20 个 manifest 源码与 flow 摘要均与提交一致。
+
+| 核验项 | 结果 |
+| --- | --- |
+| run 与对象 | `3d0617d43f3b`，`59004f3e-8735-492a-82db-71867d174e20` |
+| Activity 到达 | POST 1 次 201，DELETE 1 次 200，未配对数 0 |
+| 故障点 | `after_confirm_before_verify`，worker 真实退出 `-9` |
+| 恢复 | 只读查询详情 404 且 `TENNIS_ACTIVITY_NOT_FOUND`，Profile 200 且匹配 0，原行唯一且 `deleted_at` 非空，视频数 0 |
+| 写入差量 | 恢复前快照和清理时到达日志摘要一致，新增业务写入 0，`replay_allowed=false` |
+| 原始证据 | 删除阶段保持 started，缺少原始 post-delete verifier，整体 `evidence_incomplete` |
+| 跨进程复检 | inspect、recover、inspect 各退出 1，恢复次数 1 → 2 → 2，47 份原件字节保持一致 |
+| 清理 | fixture 收到 SIGTERM 后退出 130，teardown verified，临时 schema、文件、进程均消失，替身设备锁释放，API、PostgreSQL 端口关闭 |
+
+私有证据目录为 `artifacts/backend/review-synthetic-ui-9f0_pgao/`，范围见 `result.json` 及 `run/synthetic-ui-only.json`。固定 Maestro 设备操作、真实 Simulator 中断、Agent CLI、MCP 与独立原生构建均未在此次复检运行。
+
+### 回归与历史兼容
+
+- 全量 unittest 333 项通过。Python 编译、24 个显式 Python 入口的 `--help`、2 个 Bash 脚本、Node 语法及 Git diff 检查通过。JDK 17 与 Maestro 2.14.0 检查 25 个 YAML，0 errors。14 个变动的实现与测试路径选例结果为 `unmapped=[]`、`execution=not_run`。
+- 五个归档目录共 250 份文件的复检前后摘要一致。Activity `72a55e49f70b` 和 `bc7f3da04ad2` 的历史正常结果通过。准备阶段失败的 `6b92234ad127` 保留 0 写入与 `evidence_incomplete`。任务 A 消息 `82f8622bdab6` 通过，`796c5672cbf7` 保留 `evidence_incomplete`。历史设备基线仍按各自 manifest 的版本归档。
+- 参考 ASGI HTTP 响应末块与断连行为、Python 子进程 FD 继承和信号退出码。内部实践用于设计故障断点、回查口径与设备会话检查，内部原文与私有收据仅在本地保存。[ASGI HTTP 规范](https://asgi.readthedocs.io/en/latest/specs/www.html#response-body-send-event) · [Python subprocess](https://docs.python.org/3.11/library/subprocess.html#subprocess.Popen)
+
 ## 下一步
 
-下一阶段提示语见 [ACTIVITY_RECOVERY_NEXT_PHASE.md](ACTIVITY_RECOVERY_NEXT_PHASE.md)。它只安排新的隔离 fixture 和真实 `after_confirm_before_verify` 中断，并要求先取得可证明的干净 Simulator 会话。
+任务 C 在同一干净版本上串行运行两个全新 fixture，先验收正常设备基线，再验收真实设备确认后的进程中断。执行步骤见 [ACTIVITY_RECOVERY_NEXT_PHASE.md](ACTIVITY_RECOVERY_NEXT_PHASE.md)。
