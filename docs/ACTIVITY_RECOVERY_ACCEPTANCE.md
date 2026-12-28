@@ -144,6 +144,50 @@ fixture 现在收到完整的 ASGI 末块后，先持久化应用生成的响应
 - 五个归档目录共 250 份文件的复检前后摘要一致。Activity `72a55e49f70b` 和 `bc7f3da04ad2` 的历史正常结果通过。准备阶段失败的 `6b92234ad127` 保留 0 写入与 `evidence_incomplete`。任务 A 消息 `82f8622bdab6` 通过，`796c5672cbf7` 保留 `evidence_incomplete`。历史设备基线仍按各自 manifest 的版本归档。
 - 参考 ASGI HTTP 响应末块与断连行为、Python 子进程 FD 继承和信号退出码。内部实践用于设计故障断点、回查口径与设备会话检查，内部原文与私有收据仅在本地保存。[ASGI HTTP 规范](https://asgi.readthedocs.io/en/latest/specs/www.html#response-body-send-event) · [Python subprocess](https://docs.python.org/3.11/library/subprocess.html#subprocess.Popen)
 
-## 下一步
+## 任务 C · 真实 iOS Simulator 对照与中断
 
-任务 C 在同一干净版本上串行运行两个全新 fixture，先验收正常设备基线，再验收真实设备确认后的进程中断。执行步骤见 [ACTIVITY_RECOVERY_NEXT_PHASE.md](ACTIVITY_RECOVERY_NEXT_PHASE.md)。
+代码提交 [29257f0](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/29257f050891c3cf46b2fbce267747d7cf83b7da)，产品 `206b5e9609143fb49fcc2b9ab71b206c05ce1907`。两场串行使用独立的 iPhone 17 模拟器，iOS 27.0、Expo Go 54.0.7、SDK 54、JDK 17、固定 Maestro CLI 2.14.0。两份 manifest 分别记录 20 项运行源码和 flow 摘要，独立游客收据再记录 2 项。Metro 的 iOS 非开发 bundle 共 6,641,471 字节，SHA-256 为 `1cea40a8133a3b56d5e2c3717eb385e85e5a16375425d3f764975443a4e7954a`。
+
+### 启动与现场失败
+
+- 首次试开项目时未先完成设备锁和 bundle 核验，临时产品工作树的依赖软链导致 Metro 红屏。保留 `metro-open.png`。改用同版本依赖实体副本，在设备锁内重新核对项目根、API、SDK 和实际 bundle。早期 Java 环境错误产生的空 hierarchy 已排除。
+- 原专用 A 在两份新树中均恢复历史合成会话。菜单只暴露一个聚合节点，无独立“设置”按钮。正常场封存删除结果后，在服务仍在线时也复现了这一问题。两次均止于菜单。保留原设备数据，两个场景分别从本轮自建的干净设备开始。菜单证据见 `menu01/` 和 `normal/handoff/`。
+- 正常场首次 bootstatus 等待 100 秒超时，随后复核 Booted。原设备关机后 get_app_container 返回 405，改用关机前已核实的安装包。新设备上的 Expo Go 开发者引导只暴露两个同名 Bottom Sheet，截图可见的 Continue 无可操作节点。冷启仍有遮罩。Maestro 2.14 拒绝 shake 指令，未产生 JUnit。通用开发菜单参数也未解除遮罩。诊断保存在 `normal/{location,developer,cold,shake,sdk-launch,ready-open,guest-launch,foreground}/`。
+- 对照 Expo Go SDK 54 官方源码，在本轮自建的干净设备上用 `xcrun simctl launch <UDID> host.exp.Exponent -EXHomeIsNuxFinishedDefaultsKey YES` 设置进程启动参数，随后定向打开已验证的本地 exp URL。实测树中遮罩消失。该参数只用于测试宿主引导，仍须另行验证业务游客状态。参考 [Expo Go EXRootViewController.m](https://github.com/expo/expo/blob/sdk-54/apps/expo-go/ios/Client/EXRootViewController.m)。
+
+### 复跑条件
+
+在独立临时产品工作树和专用空库中按 [设备步骤](ACTIVITY_RECOVERY_NEXT_PHASE.md) 设置环境。先核验唯一 Booted、设备锁、Expo 版本、Metro 身份与实际 bundle，再使用语义定位进入“我的”。运行 `PYTHONPATH=. "$PY" -m scripts.activity_guest --device "$IOS_DEVICE_ID" --output "$NEW_GUEST_DIR"`。入口独立持锁，连续采两份游客树和截图，固定 flow 回首页后再核对“推荐”和创建入口。每次使用新目录。确认通过后才为每场启动新 fixture。prepare 在输入合成凭据前核对页面 API 地址。保存和删除沿用原 runner，第二场在列表核验后直接交给 supervisor。历史 ID 仅供离线复核。
+
+### 两场证据
+
+证据根为本工作树忽略目录 `artifacts/ios-run/task-c-65skcn/`。以下用 normal 和 interrupt 标识子目录。设备 UDID、容器、账号、request_id 及完整运行参数见各自的 `target.json`、`guest/guest.json` 和 `run/manifest.json`。两台设备的 doctor 均为 snapshot_match，实际执行由 JUnit 的设备字段、锁内清单、页面树和截图核实。
+
+| 核验 | normal | interrupt |
+| --- | --- | --- |
+| 设备名 | Tennis-TaskC-normal-65skcn | Tennis-TaskC-interrupt-65skcn |
+| run_id | 9440cb45e5ba | b9081acdc725 |
+| Activity ID | 14a4144b-3488-46bf-8bf9-9a831312b557 | 43ac09e6-868b-4730-aeb8-6489da52e9c9 |
+| fixture PID | 34527 | 84994 |
+| 固定 CLI | 游客返回首页 1 项与业务 6 项 JUnit 均成功 | 同样 7 项成功，删除 attempt 保持 started |
+| 创建和删除 | POST 1 次 201，DELETE 1 次 200 | POST 1 次 201，DELETE 1 次 200，恢复新增 0 |
+| API | 详情 200 → 404，Profile 200、目标 1 → 0 | 通过管道交接会话，GET 回查与正常终态一致 |
+| 只读 PostgreSQL | 原行 1，软删除，视频 0 | 恢复查到原行 1，软删除，视频 0 |
+| 清理 | schema 和临时文件消失，锁释放 | schema 和临时文件消失，锁释放，worker 已退出 |
+| 原始结果与复核 | passed，cleanup、finalize、inspect、recover 各退出 0 | evidence_incomplete，supervisor、inspect、recover、inspect 各退出 1 |
+
+两场保存前均无意图、同名行或 Activity 到达。保存后核对创建收据、owner 和详情，再核对“我的”内部训练列表唯一目标行及其启用的 `profile.activity.delete` 子控件。确认前核对弹窗不可恢复正文、取消和唯一确认控件。确认 JUnit 均核对列表目标及删除按钮消失。详情 404 的错误码均为 `TENNIS_ACTIVITY_NOT_FOUND`。每场服务边界另有两次 phone-login，分别来自 UI 登录和删除前核验，logout 与 refresh 均为 0。夹具内部 seed 单列在 fixture.log。原始到达日志在 `artifacts/backend/fixture-lifecycle/<run_id>/`，认证日志仅记录运行号、阶段和操作名。
+
+中断场由 supervisor 按动态预算 1440 秒启动唯一删除 worker。在 `after_confirm_before_verify` 核实确认 JUnit 摘要、设备、请求、attempt、对象与 PID 后，worker 97970 收到 SIGKILL，实际退出 -9。独立核对 `run/activity-before-recovery.json` 和 cleanup 的到达摘要一致，两次写入均有配对响应。确认前至清理时认证日志摘要也一致，见 `auth-observation.jsonl`。原始删除后 verifier 缺失，未补写或 finalize。三次独立复核的唯一缺口均为 `original post-delete verifier`，errors 为空，replay_allowed=false，recovery_count 为 1 → 2 → 2。归集器保留 ui=unknown，API、数据库和 cleanup 均为 passed。故障注入符合预期。
+
+分场核验见 `audit.json`、`review-*.stdout` 与对应 .rc。正常场 101 份、中断场 107 份原件在独立复核前后摘要一致。原始树、截图、JUnit 和阶段收据在各场 run 下的阶段目录。复跑只读检查可执行 `PYTHONPATH=. "$PY" scripts/activity_recovery_adapter.py inspect "$RUN_ARTIFACTS"`。
+
+### 环境与范围
+
+专用 PostgreSQL 17 PID 56145 绑定 127.0.0.1:55498，两场 API 串行绑定 127.0.0.1:18088。Metro PID 60265 用 --host localhost 启动，项目访问走 127.0.0.1:18089，收尾 lsof 显示实际监听为 *:18089。两场 fixture 均在 SIGTERM 后退出 130，独立复读 schema 和原 TMPDIR。三个监听均已消失。临时数据库、产品工作树、两个自建模拟器已移除，原 A 恢复 Booted 并核对原 Expo 容器。记录见 services.json、restored.json 和 cleanup-environment.json。产品原仓工作区干净，本机网络配置摘要前后一致。
+
+本轮实测范围为 Expo Go 的固定 Maestro CLI、产品 HTTP 服务、PostgreSQL 只读 verifier 与真实进程中断。Agent CLI、Agent MCP、独立原生构建、同设备合成账号登出与单独的 API probe 均未执行。后续产品可将“设置”从父级聚合节点拆出，暴露独立可访问按钮，以验证同设备退出交接。
+
+### 复检
+
+先保留旧会话、重复控件、遮罩、系统弹窗、超时及认证到达反例，再实现门禁。最终 Activity 专项 52 项、fixture 到达 8 项、全量 unittest 339 项通过。Python 编译、24 个 Python 入口帮助、Bash、Node、固定 Maestro 26 个 YAML 语法和 diff 检查通过。变更选例 unmapped=[]，execution=not_run。全量命令为 `PYTHONPATH=. "$PY" -B -m unittest discover -s tests -v`。检查日志见 `checks-j5dohtr_/`。
