@@ -1,5 +1,26 @@
 # 公司与开源移动端自动化测试调研
 
+## 任务 C 复检 · 从启动项目到交接游客页面
+
+两场真实模拟器实验都从新建的设备起步。原 A 恢复旧会话，正常场删除后也遇到相同的菜单聚合。两份 hierarchy 各有一个包含“设置”的组合节点，独立“设置”均为 0。下一次运行应在创建业务 fixture 之前识别这类现场，并在重新获得设备锁后复核页面。[任务 C 验收](ACTIVITY_RECOVERY_ACCEPTANCE.md) · [定位审查](ACCESSIBILITY_AUDIT.md)
+
+| 依据 | 可核对的事实 | 对本项目的影响 |
+| --- | --- | --- |
+| Mobile Mirror 的运行控制与实机验收记录 | 设备跨进程归属、启动进程身份、结束后监听回读均有项目记录 | 用 PID、启动身份和监听快照共同确认服务。结束时逐项检查归属与残留。 |
+| merchant-ai 移动端 PoC 文档 | 页面控件、路由与业务状态分层取证 | 先验证运行时页面，再交给准备阶段。保留遮罩和旧账号的首个失败。 |
+| Verun 的 README 与 CLI 契约 | 选例、环境检查、执行和结束核验各有条件 | 保留 `doctor` 的快照含义。将启动、游客、交接和清理分别报告，阻塞后的步骤标为未运行。 |
+| KStack 三篇可读文章 | 运行时复核、变更选例和跨页面状态判定 | 用新鲜观察检验静态候选，结果不明时停止派发。 |
+
+本轮只读复核内部资料。表中实机记录属于来源项目。另一个知识库链接返回身份错误，正文未读取。内部路径与版本保存在本机私有交接材料。
+
+### 公开源码与本机现象
+
+- **Expo Go 首次引导**　SDK 54 的 iOS 宿主读取 `EXHomeIsNuxFinishedDefaultsKey`。任务 C 在两台新设备上用启动参数处理引导后，仍分别验证两次游客个人页和一次首页。此键属于该版本宿主实现，升级时重新核实。[Expo Go SDK 54](https://github.com/expo/expo/blob/sdk-54/apps/expo-go/ios/Client/EXRootViewController.m#L196)
+- **Metro 监听**　任务 C 通过 `127.0.0.1:18089` 访问，收尾观察到 `*:18089`。本地 `@expo/cli` 54.0.27 对应的启动路径调用 `runServer` 时省略 host，随后将 host 传入 `listen`。Node 在 host 缺省时可监听未指定地址。记录 CLI 参数、访问 URL、实际套接字和进程归属四项，按现场值判断。[Metro 实例化](https://github.com/expo/expo/blob/sdk-54/packages/%40expo/cli/src/start/server/metro/instantiateMetro.ts#L290) · [监听调用](https://github.com/expo/expo/blob/sdk-54/packages/%40expo/cli/src/start/server/metro/runServer-fork.ts#L135) · [Node net](https://github.com/nodejs/node/blob/v24.x/doc/api/net.md#L815)
+- **交接窗口**　`activity_guest.py` 输出 `guest.json` 后释放设备锁。`run_ios_expo_go_fixture_flow.py` 在新的锁周期内重新读取设备和 Metro，尚未把本次游客收据和交接页面关联。SDK、bundle 和设备均一致时仍可能发生游客状态变化。用发生在两次持锁之间的变更做反例。[游客核验](../scripts/activity_guest.py) · [业务入口](../scripts/run_ios_expo_go_fixture_flow.py) · [任务 D](../NEXT_PHASE_EXECUTION_PROMPT.md)
+
+下文按原始调研批次保留当时的判断。
+
 ## 2026-12-25 Profile 行归属与消息回查
 
 以下路径相对本机 `/Users/lwt/Desktop/`。公司镜像的证据限于文件阅读，未运行镜像的服务、模拟器或测试。
