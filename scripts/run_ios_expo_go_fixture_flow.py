@@ -546,9 +546,12 @@ def execute_stage(recorder, stage, fixture, env, identity, save_dir, activity_id
 
 
 def run(app_repo: Path, fixture_path: Path, device: str, stage: str, artifacts_root: Path,
-        *, fixture: Optional[dict] = None, save_dir=None, activity_id=None, open_prompt=None) -> tuple[int, Path]:
+        *, fixture: Optional[dict] = None, save_dir=None, activity_id=None, open_prompt=None,
+        guest_receipt=None) -> tuple[int, Path]:
     if stage not in FLOWS and stage != "message-unread":
         raise FlowError("flow_not_allowlisted")
+    if guest_receipt is not None and stage != "activity-prepare":
+        raise FlowError("guest_handoff_only_for_activity_prepare")
     device = validate_device("ios", device)
     if fixture is None:
         fixture = read_fixture(fixture_path)
@@ -584,6 +587,7 @@ def run(app_repo: Path, fixture_path: Path, device: str, stage: str, artifacts_r
     artifacts_root = artifacts_root.expanduser().absolute()
     if artifacts_root.resolve() != artifacts_root:
         raise FlowError("unsafe_artifact_root")
+    artifacts_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if stage == "message-unread" and (lifecycle / "single-run.json").exists():
         raise FlowError("existing_experiment_requires_inspection")
     maestro = env.get("MAESTRO_BIN")
@@ -600,6 +604,18 @@ def run(app_repo: Path, fixture_path: Path, device: str, stage: str, artifacts_r
         with claim_devices("ios", [device], request_id=f"{fixture['run_id']}:{stage}"):
             installed = simulator_identity(device, env)
             metro = metro_identity(app_repo, metro_port, origin, env)
+            handoff = None
+            if guest_receipt is not None:
+                from scripts.expo_go_readiness import verify_guest_handoff
+                consumed = artifacts_root / "guest-handoff-consumed.json"
+                if consumed.exists() or consumed.is_symlink():
+                    raise FlowError("guest_handoff_already_consumed")
+                handoff_dir = artifacts_root / "guest-handoff-recheck"
+                handoff = verify_guest_handoff(Path(guest_receipt), app_repo, device, env, handoff_dir)
+                write_private(consumed, {
+                    **handoff, "run_id": fixture["run_id"], "stage": stage,
+                    "consumed_at": time.time(),
+                })
             identity = {
                 "run_id": fixture["run_id"], "schema": fixture["schema"], "simulator": installed,
                 "device_alias": env.get("IOS_DEVICE_ALIAS", installed["name"]), "device_id": device,
@@ -640,13 +656,16 @@ def main() -> int:
     parser.add_argument("--activity-id", help="ID from the original read-only creation receipt")
     parser.add_argument("--open-prompt", type=Path, help="Prior stage directory for an unconfirmed, still-open alert")
     parser.add_argument("--artifacts", type=Path, help="One private directory per run, shared by all its stages")
+    parser.add_argument("--guest-receipt", type=Path,
+                        help="Immutable Expo Go guest-readiness receipt required by activity-prepare")
     args = parser.parse_args()
     os.umask(0o077)
     try:
         fixture = read_fixture(args.fixture)
         directory = args.artifacts or ROOT / "artifacts/ios-run" / ("single-" + fixture["run_id"])
         code, path = run(args.app_repo, args.fixture, args.device, args.stage, directory,
-                         fixture=fixture, save_dir=args.save_dir, activity_id=args.activity_id, open_prompt=args.open_prompt)
+                         fixture=fixture, save_dir=args.save_dir, activity_id=args.activity_id,
+                         open_prompt=args.open_prompt, guest_receipt=args.guest_receipt)
     except (psycopg.Error, http.client.HTTPException, KeyError, TypeError) as error:
         print(f"Expo Go fixture flow stopped ({type(error).__name__}).", file=sys.stderr)
         return 1

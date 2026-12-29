@@ -44,7 +44,7 @@ def check_guest(device, folder, env):
 
     observe("profile-first", True)
     observe("profile-second", True)
-    flow = ROOT / "maestro/ios-activity-guest-home.yaml"
+    flow = ROOT / "maestro/ios-expo-go-readiness-home.yaml"
     result = run_maestro(flow, folder, env, device)
     if result["status"] != "passed":
         raise FlowError("guest_home_navigation_failed")
