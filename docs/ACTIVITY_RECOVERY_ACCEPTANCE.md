@@ -198,7 +198,7 @@ fixture 现在收到完整的 ASGI 末块后，先持久化应用生成的响应
 
 | 提交 | 内容 |
 | --- | --- |
-| [4191103](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/4191103346aaeee53c800eccf89d978aacacdf0e) | 收据完整字段校验、全局原子消费 registry、跨目录防重、Profile 复核入口 |
+| [4191103](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/4191103346aaeee53c800eccf89d978aacacdf0e) | 收据必填身份字段校验、工作树内登记、跨 run 目录防重、Profile 复核入口 |
 | [f483faa](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/f483faae0a1a3ef25a4109c5f3091a15c9294767) | Profile flow 接受已在游客 Profile 的复核起点 |
 | [d79b786](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/d79b786da6b66d24932c7d1234c4ae67c7cf4923) | Bootstrap 接受已在游客 Profile 的 Expo Go 启动状态 |
 
@@ -207,7 +207,7 @@ fixture 现在收到完整的 ASGI 末块后，先持久化应用生成的响应
 - 目标替身测试 27 项通过。全量 unittest 在 f483faa 上为 349 项通过，最终 YAML-only 提交后的目标测试仍为 27 项通过。
 - Python 编译、Bash 语法、Node --check、git diff --check 通过。Maestro CLI 2.14.0 与 JDK 17 检查 29 个 YAML，0 errors。
 - single_plan.py plan 返回 execution=not_run、unmapped=[]。
-- 新增反例覆盖收据缺字段、过期、源码变化、并发消费和复制到另一 artifact 目录后的重复消费。测试中的消费 marker 位于被忽略的私有目录，已在收尾删除。
+- 新增反例覆盖收据缺身份字段、过期、源码变化、顺序重复消费和复制到另一 artifact 目录后的重复消费。测试中的消费 marker 位于被忽略的私有目录，已在收尾删除。
 
 ### 真实 Simulator 验收
 
@@ -226,6 +226,12 @@ fixture 现在收到完整的 ASGI 末块后，先持久化应用生成的响应
 - Tennis-AutoTest-A 已恢复 Booted。没有清除原设备账号、Keychain 或应用数据。
 - 产品仓仍为 codex/app-android-message-flows、HEAD 206b5e9609143fb49fcc2b9ab71b206c05ce1907，工作区保持原样。AutoTest 远端分支已回读为 d79b786da6b66d24932c7d1234c4ae67c7cf4923。
 
-### 下一阶段提示
+### 交付后独立复检 · `78efec7`
 
-在全新 run 和专用 fixture 上显式消费 guest-readiness.json，验证消费 marker 在正式 activity-prepare 前原子落盘，随后继续 Activity 保存、列表回看和安全删除闭环。消费结果未知时只做只读恢复，禁止重发保存或删除。真实设备仍需分别保留 JUnit、设备身份、Metro bundle、API 到达、只读数据库和 cleanup 收据，并继续区分固定 Maestro CLI、Agent CLI 与 Agent MCP。
+- 重新执行全量 unittest 349 项通过，固定 Maestro 2.14.0 语法检查 29 个 YAML 全部通过。此处只读复核历史设备材料。
+- `guest-ready-13` 的 `autotest_commit` 为 `d79b786`。签发收据权限 0600，6 项源码和 8 项直接证据摘要全部一致。分别用 `require_page` 复核签发和回查各 3 份页面树，检查对应 6 份 PNG 文件头。该目录 61 份文件在复检前后摘要一致。原收据旁及本工作树登记目录均无该 ID 的消费标记。
+- 4 份成功 JUnit 的设备与 flow 身份通过复核，分别为 bootstrap、独立 Profile 导航、签发回首页及回查回首页。`check_guest` 内部两次调用共用 `junit.xml` 和 `maestro.log`，成功时只保留最后一次的同名输出。`recheck/` 留有 UI 观察材料，未见独立保存的监听对比结果。历史运行报告中的 PID 回查无法单凭这组页面材料复算。
+- `guest-ready-11` 保留 Profile 错误 JUnit，`guest-ready-12` 保留 bootstrap 错误 JUnit。二者均独立于成功目录。
+- 额外离线实验使用临时目录与合成 ID，直接调用 `consume_guest_handoff`。同一登记根下 4 个线程、4 个收据目录，1 次占用成功，3 次拒绝。切换到另一临时工作树根与新目录后，相同 ID 再次占用成功。实验只检查登记函数，未执行完整 runner 或设备流程。
+
+下一步见 [任务 E · 正式消费与 Activity 验收](../NEXT_PHASE_EXECUTION_PROMPT.md)。

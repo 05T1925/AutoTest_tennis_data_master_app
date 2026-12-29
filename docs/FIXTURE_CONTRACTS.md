@@ -2,6 +2,10 @@
 
 每次实验在本机专用空库中建立独立 schema、合成账号和临时目录。运行与清理共同使用初始 `run_id`、数据库身份和原始 `TMPDIR`。环境变量和完整命令见 [README](../README.md)。
 
+## 游客准备与业务身份
+
+Expo Go 的 `guest-readiness.json` 在创建 fixture 前签发，`receipt_id` 标识一次游客准备。回查会重新导航，保留消费机会。正式运行时，只有 `activity-prepare` 接收 `--guest-receipt`。使用全新 fixture 的 `run_id` 核对消费标记、阶段收据与后端到达。任务 D 的标记早于业务 manifest 写入，出现标记时仍需核对业务是否派发。先保留所有原件，按 [执行架构](../PROJECT_ARCHITECTURE.md) 检查缺口。
+
 ## 已实现的入口
 
 在仓库根运行 `python adapters/tennis_backend/mobile_message_fixture.py --app-repo "$APP_REPO"`，后接以下子命令之一。

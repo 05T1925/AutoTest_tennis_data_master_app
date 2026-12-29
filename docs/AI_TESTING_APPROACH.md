@@ -51,4 +51,4 @@ Appium MCP 官方 README 提供设备 session、截图、UI 交互和测试生�
 
 AutoTest 维护测试行为与适配代码，产品 checkout 提供 App build、业务 API、认证与数据库 schema。运行器使用 --app-repo 显式读取产品配置，fixture 通过 Python 导入产品现有模块。接入产品新版本时先验证 UI 定位约定和接口差异，再更新 AutoTest 的兼容说明。
 
-产品 `206b5e9` 的已用 testID 和菜单聚合问题见 [定位审查](ACCESSIBILITY_AUDIT.md)。新窗口先确认实际设备、锁和页面。工具目录、历史测试数量及旧版本构建信息均按对应运行记录查阅。下一项为 [Expo Go 启动与游客交接](../NEXT_PHASE_EXECUTION_PROMPT.md)。
+产品 `206b5e9` 的已用 testID 和菜单聚合问题见 [定位审查](ACCESSIBILITY_AUDIT.md)。新窗口先确认实际设备、锁和页面。工具目录、历史测试数量及旧版本构建信息均按对应运行记录查阅。任务 D 的游客回查由固定 Maestro CLI 导航，未使用 Agent。下一项沿用固定流程验证 [新收据正式消费与私有练习闭环](../NEXT_PHASE_EXECUTION_PROMPT.md)。

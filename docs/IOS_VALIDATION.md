@@ -1,5 +1,11 @@
 # iOS Simulator 验收
 
+## Expo Go 启动与游客回查 · 任务 D
+
+固定 Maestro CLI 在 `d79b786` 上通过 `guest-ready-13`，环境为 iOS 27.0、Expo Go 54.0.7、SDK 54.0.0。设备从首页或已打开的游客个人页进入核验。两次个人页观察后回到首页，再单独回查一次。归档包含 4 份成功 JUnit、两组三份页面树和对应截图。[验收与复检](ACTIVITY_RECOVERY_ACCEPTANCE.md)
+
+本次终点是重新确认游客首页。下一次使用新收据和隔离 fixture 验证正式消费、合成登录、保存与删除。[任务 E](../NEXT_PHASE_EXECUTION_PROMPT.md)
+
 ## 最近的配对验收 · 固定 Maestro CLI 与 Expo Go
 
 | 场景 | 正常对照 | 真实进程中断 | 复核入口 |
@@ -7,7 +13,7 @@
 | 私有练习 | `9440cb45e5ba` 通过，保存和删除各一次 | `b9081acdc725` 删除确认后退出 -9，独立回查确认软删除，缺原始删除后 verifier | [任务 C 验收](ACTIVITY_RECOVERY_ACCEPTANCE.md) · [复跑](ACTIVITY_RECOVERY_NEXT_PHASE.md) |
 | 单端前台消息 | `82f8622bdab6` 通过，A 经 API 发送一次、B 在会话内看到消息 | `796c5672cbf7` 接收后退出 -9，按客户端 ID 找到唯一消息，缺原始 verifier | [任务 A 验收](RECOVERY_MESSAGE_ACCEPTANCE.md) |
 
-两次故障注入均保留 `evidence_incomplete`，恢复新增业务写入为 0。任务 C 使用 AutoTest `29257f0` 和产品 `206b5e9`，两台全新模拟器串行执行。已有会话的菜单聚合了“设置”，同设备登出仍待验证。下一项是 [任务 D · 启动与游客交接](../NEXT_PHASE_EXECUTION_PROMPT.md)。下文保留各次运行时的产品版本和现场条件。
+两次故障注入均保留 `evidence_incomplete`，恢复新增业务写入为 0。任务 C 使用 AutoTest `29257f0` 和产品 `206b5e9`，两台全新模拟器串行执行。已有会话的菜单聚合了“设置”，同设备登出仍待验证。下文保留各次运行时的产品版本和现场条件。
 
 ## 2026-12-25 复用已有 Activity 与单端前台消息
 

@@ -6,8 +6,13 @@
 
 ~~~mermaid
 flowchart TD
-    Plan["single_plan · 选例与环境快照"] -.-> Guest["activity_guest · 游客核验"]
-    Guest -->|独立收据，启动前比对| Runner["固定 Maestro · Expo Go 单设备阶段"]
+    Plan["single_plan · 选例与环境快照"] -.-> Start["expo_go_readiness · 启动并验证项目"]
+    Start --> Guest["activity_guest · 两次游客个人页与首页"]
+    Guest --> Proof["guest-readiness.json · 有效期 900 秒"]
+    Proof --> Recheck["重新持锁 · 核验身份并重走游客导航"]
+    Recheck -->|只读回查| Observe["新观察 · 保留消费机会"]
+    Recheck -->|正式使用| Reserve["登记收据与 run 的关联"]
+    Reserve --> Runner["固定 Maestro · activity-prepare 及后续阶段"]
     Runner -->|UI 写操作| API["产品 API · 隔离 fixture"]
     API --> DB[(PostgreSQL 专用 schema)]
     API --> Journal["认证、Activity 与消息到达日志"]
@@ -27,11 +32,21 @@ flowchart TD
 | 边界 | 入口与持久化事实 |
 | --- | --- |
 | 选例 | `single_plan.py` 将变更映射到场景。`doctor` 读取工具与设备快照，`plan` 返回 `execution=not_run`。实际运行另有收据。 |
-| 游客与设备 | `device_lock.py` 按平台和设备跨工作树互斥。`expo_go_readiness.py` 在锁内核对唯一 Booted 设备、Expo Go、Metro bundle 和实际监听 PID、地址、工作目录，受控打开项目并复用 `activity_guest.py` 核对两次游客 Profile 与首页，输出不可覆盖的 `guest-readiness.json`。`activity-prepare --guest-receipt` 在同一锁周期重新核验并一次性消费收据，消费标记由私有全局 registry 和原收据目录的原子文件共同保留。只读回查不会占用正式消费机会。 |
+| 游客与设备 | `device_lock.py` 按用户、平台与设备跨工作树互斥。`expo_go_readiness.py` 锁内检查唯一 Booted、Expo Go 54、API、Metro 与实际监听归属。入口受控打开项目，`activity_guest.py` 执行页面核验。 |
+| 正式交接 | 传入 `--guest-receipt` 的 `activity-prepare` 在新的锁周期内复核、登记、执行。单独回查也会导航和截图，业务写入与消费次数均为零。 |
 | 阶段 | `run_ios_expo_go_fixture_flow.py` 逐阶段持锁。`run_single_experiment.py` 在动作前写 `attempt-start.json`，结束后归集 receipt、JUnit、页面树和截图。`run_id` 对应 fixture，`request_id` 对应本场请求，`attempt_id` 对应一次阶段尝试。 |
 | 业务 | 保存与删除各有不可覆盖的意图。`save-binding.json` 关联保存意图摘要与数据库读到的 Activity ID。删除前在“我的”内部训练列表核对 owner、标题、行内按钮和弹窗。底部训练页在该版本读取 mock 数据。 |
 | 到达与状态 | fixture 分开记录认证、消息和 Activity 请求。请求到达、服务端生成响应、客户端看到结果是三个观察点。API 查询目标详情与列表，数据库按唯一行、owner、ID、软删除时间和关联视频数核验。 |
 | 中断 | `activity_recovery_supervisor.py` 只在确认 JUnit、请求、阶段、设备与进程归属匹配时注入 `SIGKILL`。父进程通过管道取得已有会话，恢复期间仅做 GET 和只读事务。它独立确认 fixture 停止、设备锁释放、schema 和临时目录消失。 |
+
+### 一张游客收据如何进入业务运行
+
+1. **签发**　任务 D 的 `expo_go_guest_handoff_v1` 在启动成功后记录 `receipt_id`、安装容器、API、监听快照、SDK、项目根、bundle 字节数与摘要。`source_hashes` 覆盖 6 个文件，`evidence` 收录签发目录 `evidence/` 直属文件的摘要。子目录与后续回查材料须单独核对。
+2. **核验**　`verify_guest_handoff` 在重新导航前检查有效期与已列出的摘要。监听比较 PID、端口、工作目录和端点集合。Metro 比较 SDK、项目、bundle 摘要及长度，允许 manifest 自身的动态字段变化。两轮核验之间设备锁已释放。
+3. **占用**　正式路径先在当前工作树 `artifacts/.guest-readiness-consumed/` 按收据 ID 摘要独占建档，再在传入文件旁创建 `guest-readiness-consumed.json`。两个文件分别创建。中断时可能仅见一处记录。同一工作树内不同 run 共享登记目录，独立工作树各有自己的目录。
+4. **关联**　任务 D 版先消费，再创建或读取业务 manifest。标记中的 `request_id` 取 `<run_id>:activity-prepare`，而新建 manifest 另生成 UUID。当前需按 run、设备和收据核对，正式交接与业务 request、attempt 的统一归档待任务 E 验证。
+
+[任务 D 验收](docs/ACTIVITY_RECOVERY_ACCEPTANCE.md) 只覆盖到回查。图中的正式消费路径已有代码与离线测试，之前的 Activity 实测使用任务 C 流程。
 
 ### 归档入口与结果含义
 
@@ -211,7 +226,7 @@ AutoTest README 提供当前运行命令。产品路径由 --app-repo 显式传�
 
 ## 9. 当前架构事实与待确认项
 
-- 当前默认 App SDK 为 Expo 54 / React Native 0.81.5，Node 推荐 22 或 24 LTS。任务 C 的 Metro 访问地址是回环地址，实际监听为通配地址。服务归属需结合监听套接字、PID 和项目根复核。
+- 当前默认 App SDK 为 Expo 54 / React Native 0.81.5，Node 推荐 22 或 24 LTS。任务 C 与 D 均通过回环地址访问 Metro，实际监听均为通配地址。服务归属需结合监听套接字、PID 和项目根复核。
 - App app.json 当前未见 Android package / iOS bundle identifier，App config 也未补充。构建设备测试前需查可信发布设置。
 - Web 新版使用 React/TypeScript/Vite 和 Playwright；它不是 App 原生页面的验证替代。
 - PostgreSQL 是运行数据库唯一选择；backend 与 CV 持久层共用 PostgreSQL 实例，但各自有 schema/repository 边界。

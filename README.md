@@ -1,13 +1,14 @@
 # 网球 App 自动化测试 · AutoTest
 
-AutoTest 用固定 Maestro 流程操作网球 App，通过产品 HTTP API 与独立的 PostgreSQL 只读查询验证业务结果。最适合从两个问题入手：私有练习删除后，列表与数据库是否一致？前台聊天收到消息后，进程突然退出会不会导致重复发送？
+AutoTest 用 Maestro 操作网球 App，通过产品 HTTP API 和独立的 PostgreSQL 只读查询核对业务结果。当前 iOS 实验覆盖 Expo Go 游客准备、私有练习创建与删除、前台消息接收。运行器记录写入意图与服务端实际请求，中断后按原业务身份回查。
 
 ## 已验证的能力
 
-以下结果来自 iOS Simulator 上的 Expo Go。Activity 最近一次验收使用 AutoTest `29257f0`、产品 `206b5e9`，两场共用相同的 Metro bundle，在两台全新模拟器上串行执行。运行代码、设备和证据版本按各自的 manifest 追溯。
+以下结果来自 iOS Simulator 上的 Expo Go。任务 D 验证了项目启动与游客回查。任务 C 在更早的执行版本 `29257f0` 完成了 Activity 正常场和中断场。将新收据正式用于完整业务流程是 [任务 E](NEXT_PHASE_EXECUTION_PROMPT.md) 的验收目标。
 
 | 用户路径 | 正常运行 | 故障注入与独立回查 |
 | --- | --- | --- |
+| 启动项目 → 游客“我的” → 首页 | `d79b786` 的 `guest-ready-13` 通过，核验两次游客个人页、首页和创建入口 | 回查时重新导航并取树，保留正式使用机会。已归档两次起点判断失败。[任务 D 验收](docs/ACTIVITY_RECOVERY_ACCEPTANCE.md) |
 | 私有无视频练习，创建 → 详情 → 我的 → 内部训练 → 删除 | `9440cb45e5ba` 通过，创建与删除各一次，列表从 1 条变成 0 条，原行软删除 | `b9081acdc725` 最终确认后 worker 被终止，恢复新增写入 0 次。原始删除后 verifier 缺失，保留 `evidence_incomplete`。[Activity 验收](docs/ACTIVITY_RECOVERY_ACCEPTANCE.md) |
 | A 经 API 发送，B 在已打开的会话接收 | `82f8622bdab6` 通过，消息 POST 一次、数据库一条 | `796c5672cbf7` 接收后中断，按原客户端 ID 找到同一条消息，原始 verifier 未完成。[消息验收](docs/RECOVERY_MESSAGE_ACCEPTANCE.md) |
 | 游客导航与登录拦截 | 固定 CLI 完成游客回放，脚本化 Agent CLI 已验证导航与练习、比赛、课程选择 | 旧观察、错页面、遮罩与不唯一候选触发停止。MCP 业务操作、独立原生构建、Android UI 和双设备收发待验收。[iOS 记录](docs/IOS_VALIDATION.md) |
@@ -19,7 +20,7 @@ AutoTest 用固定 Maestro 流程操作网球 App，通过产品 HTTP API 与独
 - 了解设备、服务和证据怎样关联，阅读 [架构图谱](PROJECT_ARCHITECTURE.md) 和 [夹具契约](docs/FIXTURE_CONTRACTS.md)。
 - 选择验证范围，查看 [测试策略](AUTOMATION_TEST_STRATEGY.md)、[P0 业务覆盖](docs/P0_BUSINESS_CLOSURES.md) 和 [定位审查](docs/ACCESSIBILITY_AUDIT.md)。
 - 准备运行环境，查看 [iOS](docs/IOS_VALIDATION.md)、[Android](docs/ANDROID_VALIDATION.md)、[产品构建交接](docs/PRODUCT_BUILD_HANDOFF.md) 和 [合成媒体](fixtures/media/README.md)。
-- 使用 Agent，查看 [执行方案](docs/AI_TESTING_APPROACH.md) 与 [MCP 操作规范](docs/AI_MCP_RUNBOOK.md)。下一步见 [任务 D 执行提示语](NEXT_PHASE_EXECUTION_PROMPT.md)。
+- 使用 Agent，查看 [执行方案](docs/AI_TESTING_APPROACH.md) 与 [MCP 操作规范](docs/AI_MCP_RUNBOOK.md)。下一步见 [任务 E 执行提示语](NEXT_PHASE_EXECUTION_PROMPT.md)。
 
 测试资产由本仓库维护。`maestro/` 存放流程，`scripts/` 负责设备锁、执行、归集与恢复，`adapters/tennis_backend/` 导入产品的后端与数据库测试工具，`tests/` 存放回归测试。产品通过 `--app-repo` 或入口指定的 `APP_REPO` 接入。私有运行证据存放在被 Git 忽略的 `artifacts/`，复检历史 run 需要原执行机上的归档。
 
@@ -230,7 +231,7 @@ python adapters/tennis_backend/probe_activity_api.py --app-repo "$APP_REPO" --pl
 
 按 [iOS 指南](docs/IOS_VALIDATION.md) 准备唯一 Booted 的专用设备、JDK 17、Maestro 2.14.0 和产品 checkout。导出 `APP_REPO`、`TENNIS_APP_NETWORK_CONFIG`、`MAESTRO_BIN`、`IOS_DEVICE_ID` 与 `IOS_METRO_PORT`。Metro 使用 `--no-dev`，核对实际监听地址、所属进程和项目根。每次设备操作由相应入口加锁，避免嵌套持锁。
 
-**Expo Go 启动与 Activity 游客准备**　先为本轮启动独立 Metro，并用 lsof 记录监听 PID、地址和工作目录。GUEST_READY_DIR 必须是不存在的私有目录。受控入口会在设备锁内核对 Expo Go、Metro 项目、bundle、监听归属，定向打开已验证的回环 URL，连续观察游客 Profile 两次，再返回首页。
+**Expo Go 启动与 Activity 游客准备**　先在隔离产品副本启动独立 Metro。用 `lsof` 核对实际监听进程、地址和项目目录。任务 D 使用 `--host localhost`，实际观察为 `*:18093`。下列入口会向 Expo Go 传递 SDK 54 宿主引导参数，适用于本轮新建的专用模拟器。将 `GUEST_READY_DIR` 设为已有私有父目录下的全新子目录。
 
 ~~~bash
 umask 077
@@ -238,21 +239,22 @@ PYTHONPATH=. python -B -m scripts.expo_go_readiness \
   --app-repo "$APP_REPO" --device "$IOS_DEVICE_ID" --output "$GUEST_READY_DIR"
 ~~~
 
-该命令生成不可覆盖的 guest-readiness.json、三份页面树、截图、JUnit 和监听快照。它不会输入凭据、启动 fixture 或派发业务写入。收据绑定设备、Expo Go、Metro bundle、实际监听 PID、地址、项目根、源码摘要和过期时间。
+成功后检查 `$GUEST_READY_DIR/guest-readiness.json` 和 `evidence/`。收据有效期为签发后 900 秒，记录设备与安装容器、API、Metro 项目、bundle、监听快照、源码及部分证据摘要。核验过程会切换页面。单独的 `scripts.activity_guest` 生成旧格式 `guest.json`，正式交接只接受新格式。
+
+**启动隔离服务**　任务 D 的真实设备验收止于游客回查。以下步骤用于新的业务实验。先准备上文的专用空库，设置 `FIXTURE_TMP_ROOT` 为本场新建的私有临时根，启动服务并保持该终端运行。
 
 ~~~bash
 TMPDIR="$FIXTURE_TMP_ROOT" TENNIS_API_ENV=development python adapters/tennis_backend/mobile_message_fixture.py \
   --app-repo "$APP_REPO" serve --platform ios
 ~~~
 
-在另一终端激活相同 Python 环境，导出 `TENNIS_API_ENV=development` 并恢复上文环境变量，从本场输出设置 `FIXTURE_FILE` 和 `RUN_ID`。核对 `fixture.log`、schema、设备及 bundle。游客核验与业务命令各自持锁。业务准备必须显式消费本轮收据，入口会在同一设备锁内重新核对设备、Metro、监听 PID 和新鲜游客页面。收据只能消费一次，消费标记同时写入 AutoTest 私有全局 registry 与原收据目录，复制到另一 run 目录也会被拒绝。过期、源码变化、页面变化、监听换主和设备变化都会停止在首个业务动作之前。
+在另一终端激活相同 Python 环境，导出 `TENNIS_API_ENV=development`，恢复相同的路径、端口和私有环境。从本场输出设置 `FIXTURE_FILE` 和 `RUN_ID`，核对 `fixture.log`、schema、设备及 bundle。为本场指定全新 `RUN_ARTIFACTS`。
 
 ~~~bash
 fixture_flow() {
   python scripts/run_ios_expo_go_fixture_flow.py \
     --app-repo "$APP_REPO" --fixture "$FIXTURE_FILE" --device "$IOS_DEVICE_ID" \
-    --artifacts "$RUN_ARTIFACTS" --stage "$@" \
-    --guest-receipt "$GUEST_READY_DIR/guest-readiness.json"
+    --artifacts "$RUN_ARTIFACTS" --stage "$@"
 }
 ~~~
 
@@ -270,7 +272,15 @@ python scripts/inspect_single_run.py --run-id "$RUN_ID"
 
 **未读回归。** 使用新 iOS fixture，在对应 Metro 的游客首页执行一次 `fixture_flow message-unread`。入口持有设备锁，核对 B 的列表和空会话，A 通过 API 发送一次。列表刷新、首次进入、返回、重进分别产生 JUnit、截图和树。`read-{baseline,unread,read,returned,reentered}.json` 记录五次独立只读快照。数字仅在本轮目标行内有效，行内容聚合时查看 `observations` 中的 `unobserved` 与原始截图。失败后停止，先检查 intent、实际到达记录和业务 ID。
 
-**Activity 保存**　从已验证的游客首页执行 `fixture_flow activity-prepare`。确认私有无视频表单及本场标题后，单次执行 `fixture_flow activity-save-detail`。将输出的阶段目录设为 `SAVE_DIR`，从原始 `create-receipt.json` 读取 `ACTIVITY_ID`，对照 `save-binding.json`、owner 和创建响应。若保存结果未知，停止该 run 的写操作，保留缺失的原始收据。可在当前 fixture 仍在线时单独查询，将输出存放在归档外的私有诊断目录。
+**Activity 准备**　仅此阶段传入 `--guest-receipt`。在任务 D 版本，省略该参数会走旧流程，其他阶段传入该参数会报 `guest_handoff_only_for_activity_prepare`。按以下命令从本轮游客首页开始。
+
+~~~bash
+fixture_flow activity-prepare --guest-receipt "$GUEST_READY_DIR/guest-readiness.json"
+~~~
+
+准备阶段重新持锁，核验设备、Metro、监听和新鲜游客页面，登记消费后再由固定 flow 登录合成 A。分别查看 `$RUN_ARTIFACTS/guest-handoff-recheck/`、收据旁的 `guest-readiness-consumed.json` 和当前工作树的 `artifacts/.guest-readiness-consumed/`。标记代表已占用该收据，阶段是否通过另查 JUnit 和阶段收据。发生中断或状态不明时，保留原件，停止派发并只读核对。[交接边界](PROJECT_ARCHITECTURE.md)
+
+**Activity 保存**　确认准备成功、私有无视频表单及本场标题后，单次执行 `fixture_flow activity-save-detail`。将输出的阶段目录设为 `SAVE_DIR`，从原始 `create-receipt.json` 读取 `ACTIVITY_ID`，对照 `save-binding.json`、owner 和创建响应。若保存结果未知，停止该 run 的写操作，保留缺失的原始收据。可在当前 fixture 仍在线时单独查询，将输出存放在归档外的私有诊断目录。
 
 ~~~bash
 python scripts/verify_activity_state.py --fixture "$FIXTURE_FILE" \

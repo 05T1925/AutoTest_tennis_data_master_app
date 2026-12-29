@@ -1,12 +1,6 @@
 # 任务 C · iOS Activity 正常对照与删除确认后中断验收
 
-任务 C 已完成。本文保留配对复跑协议，适用于另行安排的全新实验。运行结论见 [专项验收](ACTIVITY_RECOVERY_ACCEPTANCE.md)。当前任务请使用 [任务 D 提示语](../NEXT_PHASE_EXECUTION_PROMPT.md)。
-
-## 任务 D 完成后的下一阶段
-
-先使用全新隔离 fixture 和新的 run_id，在设备锁内正式消费对应的 guest-readiness.json。核对全局与原目录消费 marker、receipt ID、设备、Metro、页面锚点和请求身份，再进入 activity-prepare。完成 Activity 保存、详情、Profile 内部训练列表回看、确认弹窗和安全删除，保留 API、只读 PostgreSQL、JUnit、hierarchy、截图及独立 cleanup。
-
-正式消费或业务写入结果未知时停止写操作，只做 by-ID 只读恢复和到达计数回查。禁止复制收据到另一 run 后重试，禁止重发保存或删除。真实设备结果必须注明固定 Maestro CLI、脚本化 Agent CLI、Agent MCP、API probe 和数据库 verifier 各自的覆盖范围。
+任务 C 已完成。本文保留当时的两场复跑步骤和旧格式 `guest.json`。任务 D 随后完成 Expo Go 启动与新收据回查。新实验请按 [任务 E 提示语](../NEXT_PHASE_EXECUTION_PROMPT.md) 和 [现行命令](../README.md) 执行，使用 `guest-readiness.json`。历史结果见 [专项验收](ACTIVITY_RECOVERY_ACCEPTANCE.md)。
 
 ## 起点
 
