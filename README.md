@@ -4,7 +4,7 @@ AutoTest 用 Maestro 操作网球 App，通过产品 HTTP API 和独立的 Postg
 
 ## 已验证的能力
 
-以下结果来自 iOS Simulator 上的 Expo Go。任务 D 验证了项目启动与游客回查。任务 C 在更早的执行版本 `29257f0` 完成了 Activity 正常场和中断场。将新收据正式用于完整业务流程是 [任务 E](NEXT_PHASE_EXECUTION_PROMPT.md) 的验收目标。
+以下结果来自 iOS Simulator 上的 Expo Go。任务 D 验证了项目启动与游客回查。任务 C 在更早的执行版本 `29257f0` 完成了 Activity 正常场和中断场。任务 E 已将一张游客收据正式消费到 Activity 私有练习的保存、列表回看和删除闭环。
 
 | 用户路径 | 正常运行 | 故障注入与独立回查 |
 | --- | --- | --- |
@@ -12,6 +12,7 @@ AutoTest 用 Maestro 操作网球 App，通过产品 HTTP API 和独立的 Postg
 | 私有无视频练习，创建 → 详情 → 我的 → 内部训练 → 删除 | `9440cb45e5ba` 通过，创建与删除各一次，列表从 1 条变成 0 条，原行软删除 | `b9081acdc725` 最终确认后 worker 被终止，恢复新增写入 0 次。原始删除后 verifier 缺失，保留 `evidence_incomplete`。[Activity 验收](docs/ACTIVITY_RECOVERY_ACCEPTANCE.md) |
 | A 经 API 发送，B 在已打开的会话接收 | `82f8622bdab6` 通过，消息 POST 一次、数据库一条 | `796c5672cbf7` 接收后中断，按原客户端 ID 找到同一条消息，原始 verifier 未完成。[消息验收](docs/RECOVERY_MESSAGE_ACCEPTANCE.md) |
 | 游客导航与登录拦截 | 固定 CLI 完成游客回放，脚本化 Agent CLI 已验证导航与练习、比赛、课程选择 | 旧观察、错页面、遮罩与不唯一候选触发停止。MCP 业务操作、独立原生构建、Android UI 和双设备收发待验收。[iOS 记录](docs/IOS_VALIDATION.md) |
+| 游客收据 → Activity 生命周期 | Task E `47eaa92a433f` 通过，receipt `3a40018d-d16c-41c0-833f-7701c6a48cd1` 只登记、派发和确认一次，Activity `58c968f7-8483-48e2-9230-79f02766b65a` 创建 1 次、删除 1 次 | 固定 Maestro、API、只读数据库、归档 finalize 和独立 cleanup 全部通过。Agent CLI、Agent MCP 和消息实验未执行 |
 
 **如何读结果**　任务 C 每场有 7 份成功的 JUnit，含游客返回首页 1 份、业务流程 6 份。中断场的原始删除阶段仍为 `started`，UI 汇总为 `unknown`。API、数据库和清理核验通过，故障实验达到预期。正常回归要求完整的 `passed`。
 

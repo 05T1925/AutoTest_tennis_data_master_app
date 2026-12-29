@@ -241,3 +241,11 @@ AutoTest README 提供当前运行命令。产品路径由 --app-repo 显式传�
 - App/分析迁移：[App README](https://github.com/annanliannan/tennis_data_master_app/blob/main/app/README.md)、[Web 到 App 迁移审阅](https://github.com/annanliannan/tennis_data_master_app/blob/main/docs/development/WEB_TO_APP_MIGRATION_REVIEW.md)。
 - 课程/教学：[教练系统测试计划](https://github.com/annanliannan/tennis_data_master_app/blob/main/docs/development/coach-system/COACH_SYSTEM_TEST_PLAN.md)、[教学笔记测试计划](https://github.com/annanliannan/tennis_data_master_app/blob/main/docs/development/teaching-notes/TEACHING_NOTE_TEST_PLAN.md)。
 - 消息：[消息技术框架](https://github.com/annanliannan/tennis_data_master_app/blob/main/docs/messages/MESSAGE_MODULE_TECHNICAL_FRAMEWORK.md)、[实时架构](https://github.com/annanliannan/tennis_data_master_app/blob/main/docs/messages/MESSAGE_REALTIME_PUSH_ARCHITECTURE.md)。
+
+## 11. Task E 游客收据与 Activity 归档
+
+正式 Activity 准备必须显式消费 Task D 的 `guest-readiness.json`。`guest-handoff-v1` 在同机同用户设备锁目录登记 receipt，状态按 `registered -> dispatched -> confirmed` 迁移。同一 receipt 在复制工作树、并发进程、错 run 或中断场景最多只有一个正式登记者。单边或损坏 marker 只产生诊断，不删除 marker，也不重试业务动作。
+
+`RunRecorder._collect()` 将 `guest-handoff.json` 与 `guest-handoff-state.json` 作为根收据加入 manifest evidence index。两份文件沿用其嵌套 registration/state 身份，由 `inspect_single_run.py` 校验 run、request、attempt、设备、项目、bundle 与游客 receipt 摘要。历史数据库收据使用 `database_read_only=true` 时，Activity recovery adapter 仍可作为只读 lookup 复核。
+
+Task E 的真实归档位于 `artifacts/ios-run/task-e-47eaa92a433f-retry/`。它保留首次私有目录权限失败、正式准备 JUnit、保存和删除阶段的 hierarchy/截图、服务端 Activity arrivals、保存绑定、数据库软删除和 cleanup receipt。正式 finalize 只有在 UI、API、数据库、cleanup 和交接归档均完整时才通过。

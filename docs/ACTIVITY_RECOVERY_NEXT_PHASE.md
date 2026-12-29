@@ -63,4 +63,10 @@ supervisor 自行停止已验证的 fixture、执行独立 cleanup 并追加恢�
 
 ## 交付
 
+## 任务 E 已完成 · 下一阶段提示
+
+Task E 已完成一场真实 iOS Simulator 正常 Activity 闭环。正式 `activity-prepare` 必须显式携带游客 readiness receipt，receipt 在共享设备锁目录只消费一次，并在 Activity 保存、Profile 内部训练列表回看、删除确认和最终 cleanup 中保持同一 run/request/attempt/owner/设备绑定。真实 run `47eaa92a433f` 的创建和删除各到达一次，`finalize`、只读 API/数据库核验、`activity_recovery_adapter inspect` 和 cleanup 均通过。
+
+首次 artifact 权限失败已保留为首因证据，未进入业务动作。执行代码修复后，收据归档索引和历史 `database_read_only` lookup 兼容测试通过。Task E 未执行 Agent CLI、Agent MCP、消息实验或删除确认后的真实进程中断。下一阶段应使用全新 fixture 和 receipt，独立验证真实中断屏障、只读恢复和原始 verifier 缺口，禁止复用本轮 Activity ID、receipt 或 run。
+
 在同一分支追加验收记录，列出两场各自的设备版本、源码与 bundle 身份、动作和请求次数、各层结果、首个失败及未执行项、端口与资源归属、私有证据路径。核对产品工作区和配置摘要，检查暂存区敏感信息。仅提交 AutoTest 本任务改动，使用 `05T1925 <188855832+05T1925@users.noreply.github.com>` 的 author 和 committer，按批正常推送到 `origin/codex/activity-recovery-adapter` 并回读远端 SHA。保留原分支历史，原始证据、公司材料及本地配置留在私有目录。最终给出两场验收表、GitHub 提交链接和剩余缺口。

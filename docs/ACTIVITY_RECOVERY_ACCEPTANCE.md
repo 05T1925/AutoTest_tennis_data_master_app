@@ -235,3 +235,35 @@ fixture 现在收到完整的 ASGI 末块后，先持久化应用生成的响应
 - 额外离线实验使用临时目录与合成 ID，直接调用 `consume_guest_handoff`。同一登记根下 4 个线程、4 个收据目录，1 次占用成功，3 次拒绝。切换到另一临时工作树根与新目录后，相同 ID 再次占用成功。实验只检查登记函数，未执行完整 runner 或设备流程。
 
 下一步见 [任务 E · 正式消费与 Activity 验收](../NEXT_PHASE_EXECUTION_PROMPT.md)。
+
+## 任务 E · 游客收据正式消费与私有练习闭环
+
+### 起点与执行版本
+
+本轮使用 `codex/activity-recovery-adapter`，执行代码起点 `f65ef274fb8f410eb10365c2bd06606713e70fc3`，产品只读版本 `206b5e9609143fb49fcc2b9ab71b206c05ce1907`。Task C 的 `9440cb45e5ba` 正常归档和 `b9081acdc725` 中断归档均只读 inspect 复核，未重放业务写入。
+
+### 离线反例与执行代码
+
+Task E 新增收据根文件的 manifest evidence 索引，并让 Activity recovery adapter 兼容历史 `database_read_only=true` 只读收据。替身覆盖两个真实子进程并发登记、复制工作树重复消费、单边 marker、损坏 marker、错 run、状态转换和缺失 guest receipt。最终全量 unittest 为 355 项通过。Python compileall、Bash、Node、`git diff --check` 通过，`single_plan.py plan` 返回 `execution=not_run`、`unmapped=[]`。本机最终 PATH 没有 `maestro` 可执行文件，未重复执行 CLI 语法检查。此前同一分支已用 Maestro 2.14.0 检查 29 个 YAML、0 errors，Task E 未修改 YAML。
+
+### 真实正常场
+
+真实证据目录为 `artifacts/ios-run/task-e-47eaa92a433f-retry/`，首次目录 `artifacts/ios-run/task-e-47eaa92a433f/` 保留了私有目录权限失败，失败发生在 manifest 创建前，没有进入 Maestro 业务动作，也没有消费收据或写入 Activity。修正权限后复用同一尚未消费的 receipt 和 fixture 完成运行。
+
+| 核验项 | 结果 |
+| --- | --- |
+| receipt | `3a40018d-d16c-41c0-833f-7701c6a48cd1`，签发有效期 900 秒，注册、派发、确认各一次 |
+| run / request / attempt | `47eaa92a433f` / `81a8a028-fb52-4450-bdda-c1063a0b7b6d` / prepare `efba1fec-5939-4565-9802-4e568ccb06b1` |
+| 设备与 bundle | `Tennis-TaskE-activity`，`78EBB2B3-9145-4FF8-9AA5-1EFDC73AF143`，Expo Go 54.0.7，SDK 54.0.0，bundle SHA-256 `9bcf2f82392dc46d541115747c0e501e57fa014f0306bf4f11b74b806bf5691f` |
+| Activity | `58c968f7-8483-48e2-9230-79f02766b65a`，标题 `AutoTest private practice 47eaa92a433f`，owner `622dad1d-d584-4530-b2c2-c30ee0560524` |
+| 到达计数 | POST 1 次 / 201，DELETE 1 次 / 200，响应 2 条，未配对 0，消息 POST 0 |
+| UI | prepare、保存详情、Profile、内部训练列表、删除确认均为指定设备 JUnit 通过，列表目标唯一且只确认一次 |
+| API | 删除后同 ID 详情 404，错误码 `TENNIS_ACTIVITY_NOT_FOUND`，Profile 目标从 1 变为 0 |
+| 数据库 | 原行唯一，`deleted_at` 非空，`activity_soft_deleted`，视频 0，独立只读 receipt 已封存 |
+| 归档与清理 | `finalize` 通过，`activity_recovery_adapter inspect` 通过，schema、fixture 文件和到达日志清理通过 |
+
+收据、run、request、attempt、设备、项目、API、bundle、源码摘要、Activity ID、保存/删除 intent、UI 阶段 JUnit、截图、hierarchy、API 和数据库证据均可从该目录离线关联。`guest-handoff.json` 和 `guest-handoff-state.json` 已进入 manifest evidence index。
+
+### 未执行与边界
+
+本轮没有执行 Agent CLI、Agent MCP 或消息实验，没有重新发送保存或删除，没有修改产品仓。真实设备中断场未执行，本轮目标是正常闭环。最终设备、Metro、PostgreSQL 和临时产品副本在收尾时按 PID、端口和 UDID 逐项清理，原有 `Tennis-AutoTest-A` 状态保持不变。
