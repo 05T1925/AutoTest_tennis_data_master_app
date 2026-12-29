@@ -16,12 +16,13 @@ from scripts.activity_delete import FlowError
 from scripts.activity_guest import check_guest
 from scripts.artifact_hash import sha256_path
 from scripts.device_lock import claim_devices, device_fds
-from scripts.run_ios_expo_go_fixture_flow import ROOT, metro_identity, simulator_identity, write_private
+from scripts.run_ios_expo_go_fixture_flow import ROOT, metro_identity, run_maestro, simulator_identity, write_private
 
 SCHEMA = "expo_go_guest_handoff_v1"
 REQUIRED_SOURCES = (
     "scripts/expo_go_readiness.py", "scripts/activity_guest.py",
-    "maestro/ios-activity-guest-home.yaml", "scripts/ios-target.cjs",
+    "maestro/ios-expo-go-readiness-bootstrap.yaml", "maestro/ios-expo-go-readiness-home.yaml",
+    "scripts/ios-target.cjs",
 )
 
 
@@ -170,6 +171,11 @@ def create_guest_handoff(app_repo: Path, device: str, output: Path, env: dict) -
         _simctl(env, "launch", device, "host.exp.Exponent", "-EXHomeIsNuxFinishedDefaultsKey", "YES")
         time.sleep(2)
         _simctl(env, "openurl", device, f"exp://127.0.0.1:{port}")
+        bootstrap = run_maestro(ROOT / "maestro/ios-expo-go-readiness-bootstrap.yaml",
+                                evidence / "bootstrap", env, device,
+                                "expo-go-readiness-bootstrap")
+        if bootstrap["status"] != "passed":
+            raise FlowError("expo_go_bootstrap_failed")
         check_guest(device, evidence, env)
         after = listener_snapshot(port, app_repo / "app", env)
         _same_listener(listener, after)

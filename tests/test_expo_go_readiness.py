@@ -67,6 +67,13 @@ class ExpoGoReadinessTest(unittest.TestCase):
             runner.run(self.app, self.root / "fixture.json", "12345678-1234-1234-1234-123456789ABC",
                        "activity-save-detail", self.root / "run", guest_receipt=self.root / "r.json")
 
+    def test_bootstrap_flow_handles_only_semantic_system_prompts(self):
+        flow = (readiness.ROOT / "maestro/ios-expo-go-readiness-bootstrap.yaml").read_text()
+        self.assertIn("在“Expo Go”中打开", flow)
+        self.assertIn("不允许", flow)
+        self.assertNotIn("point:", flow)
+        self.assertIn("^推荐$", flow)
+
 
 if __name__ == "__main__":
     unittest.main()
