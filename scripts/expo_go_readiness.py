@@ -164,6 +164,7 @@ def create_guest_handoff(app_repo: Path, device: str, output: Path, env: dict) -
     port = int(env["IOS_METRO_PORT"])
     output.mkdir(mode=0o700, parents=False)
     evidence = output / "evidence"
+    evidence.mkdir(mode=0o700)
     with claim_devices("ios", [device], request_id="expo-go-readiness"):
         installed = simulator_identity(device, env)
         metro = metro_identity(app_repo, port, origin, env)
