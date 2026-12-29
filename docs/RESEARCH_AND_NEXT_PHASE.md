@@ -1,5 +1,25 @@
 # 公司与开源移动端自动化测试调研
 
+## 任务 D 复检 · 游客收据从签发到正式使用
+
+`guest-ready-13` 证明了启动与游客回查。下一项需要在新 run 中回答两个问题。哪个准备请求取得了这张收据？它取得收据后，业务实际执行到了哪一步？[验收记录](ACTIVITY_RECOVERY_ACCEPTANCE.md) · [任务 E](../NEXT_PHASE_EXECUTION_PROMPT.md)
+
+| 观察 | 复核结果与设计选择 |
+| --- | --- |
+| 收据登记 | 对登记函数做临时目录实验，同一登记根 4 个线程只有 1 次成功。独立根和新目录下相同 ID 再次登记成功。设备锁在同机同用户下跨工作树共享，消费记录按工作树存放。需要让同机的正式入口共用一次性记录，并保留签发目录的原件。 |
+| 业务身份 | 标记中的请求名取自运行号与阶段名。业务 manifest 使用另一个请求 UUID，`begin_attempt` 再生成尝试 ID。建议在派发前确定身份，使阶段收据和最终离线复核都能回溯原始收据。 |
+| 中断与回查 | 两个独占文件的写入之间以及登记到首次派发之间都可能退出。各自注入一次中断，用实际派发次数与服务端到达判断，避免根据登记成功推断已经登录。 |
+| UI 证据 | `check_guest` 的 Profile 和 Home 调用使用同一输出目录，后者会写同名 JUnit 和日志。保留分步骤目录，分别验证设备、flow、退出码和原件摘要。 |
+
+### 可复用的实践
+
+- **公司项目**　Mobile Mirror 的运行控制验收记录包含持久受理、进程中断和跨目录设备归属实验。Verun 的命令与绑定契约把运行前检查、执行身份和结束时的证据复核连起来。任务 E 采用故障点测试与结束时独立核对。两者均为只读调研。
+- **知识库**　复读三篇 KStack 正文，重点是运行时确认、相邻场景选例、结果未知时只观察。把保存、删除和消息阶段的命令参数加入回归，检查准备专用参数是否泄漏到其他步骤。另一个 Docs 视图仍因容侧身份服务不可用而未读。
+- **开源实践**　pytest 的夹具指南建议把一次状态变化和对应清理放在一起。应用到本项目时，分别跟踪设备、Metro、fixture 和数据库的获取与释放，准备失败也要回读已创建资源。[pytest 夹具指南](https://docs.pytest.org/en/stable/how-to/fixtures.html#safe-fixture-structure)
+- **产物归集**　GitHub Actions 的 upload-artifact v4 用唯一名称、ID 和摘要区分不可变产物。这里可将同一原则用于本地分步目录与索引，按 receipt、attempt、flow 检查实际字节。所有设备原件继续保存在本机私有目录。[官方 README](https://github.com/actions/upload-artifact/blob/v4/README.md)
+
+以下保留各历史版本的判断。
+
 ## 任务 C 复检 · 从启动项目到交接游客页面
 
 两场真实模拟器实验都从新建的设备起步。原 A 恢复旧会话，正常场删除后也遇到相同的菜单聚合。两份 hierarchy 各有一个包含“设置”的组合节点，独立“设置”均为 0。下一次运行应在创建业务 fixture 之前识别这类现场，并在重新获得设备锁后复核页面。[任务 C 验收](ACTIVITY_RECOVERY_ACCEPTANCE.md) · [定位审查](ACCESSIBILITY_AUDIT.md)
@@ -17,7 +37,7 @@
 
 - **Expo Go 首次引导**　SDK 54 的 iOS 宿主读取 `EXHomeIsNuxFinishedDefaultsKey`。任务 C 在两台新设备上用启动参数处理引导后，仍分别验证两次游客个人页和一次首页。此键属于该版本宿主实现，升级时重新核实。[Expo Go SDK 54](https://github.com/expo/expo/blob/sdk-54/apps/expo-go/ios/Client/EXRootViewController.m#L196)
 - **Metro 监听**　任务 C 通过 `127.0.0.1:18089` 访问，收尾观察到 `*:18089`。本地 `@expo/cli` 54.0.27 对应的启动路径调用 `runServer` 时省略 host，随后将 host 传入 `listen`。Node 在 host 缺省时可监听未指定地址。记录 CLI 参数、访问 URL、实际套接字和进程归属四项，按现场值判断。[Metro 实例化](https://github.com/expo/expo/blob/sdk-54/packages/%40expo/cli/src/start/server/metro/instantiateMetro.ts#L290) · [监听调用](https://github.com/expo/expo/blob/sdk-54/packages/%40expo/cli/src/start/server/metro/runServer-fork.ts#L135) · [Node net](https://github.com/nodejs/node/blob/v24.x/doc/api/net.md#L815)
-- **交接窗口**　`activity_guest.py` 输出 `guest.json` 后释放设备锁。`run_ios_expo_go_fixture_flow.py` 在新的锁周期内重新读取设备和 Metro，尚未把本次游客收据和交接页面关联。SDK、bundle 和设备均一致时仍可能发生游客状态变化。用发生在两次持锁之间的变更做反例。[游客核验](../scripts/activity_guest.py) · [业务入口](../scripts/run_ios_expo_go_fixture_flow.py) · [任务 D](../NEXT_PHASE_EXECUTION_PROMPT.md)
+- **交接窗口**　`activity_guest.py` 输出 `guest.json` 后释放设备锁。`run_ios_expo_go_fixture_flow.py` 在新的锁周期内重新读取设备和 Metro，尚未把本次游客收据和交接页面关联。SDK、bundle 和设备均一致时仍可能发生游客状态变化。用发生在两次持锁之间的变更做反例。[游客核验](../scripts/activity_guest.py) · [业务入口](../scripts/run_ios_expo_go_fixture_flow.py) · [任务 D 验收](ACTIVITY_RECOVERY_ACCEPTANCE.md)
 
 下文按原始调研批次保留当时的判断。
 

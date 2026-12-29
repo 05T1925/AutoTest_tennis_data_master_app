@@ -1,28 +1,35 @@
-# 任务 D · iOS Expo Go 启动与游客交接
+# 任务 E · 游客收据正式消费与私有练习全流程验收
 
-请直接完成本任务的复核、开发、测试、一次专用 iOS Simulator 验收、清理、文档和分批提交推送。目标是让下一位执行者从已安装 Expo Go 的干净专用设备出发，用一个受控入口打开指定项目、确认游客状态，并证明业务准备入口拿到的仍是这台设备上的同一项目和游客首页。实测终点在 `activity-prepare` 的首个业务动作之前。交付后等我回传报告再安排下一项。
+请在原 AutoTest 专项分支直接完成本任务的复核、必要开发、回归、一次完整 iOS Simulator 正常场、清理、文档和分批推送。目标是把任务 D 的游客收据第一次正式用于 Activity，证明一张收据只允许一个准备请求继续，并能从同一份归档追溯到最终删除。交付后等我回传工作报告再安排下一项。
 
-## 1. 接手现场
+## 1. 复核起点
 
-- 沿用 AutoTest 专项工作树和 `codex/activity-recovery-adapter`。核对 `AGENTS.md`、工作区、HEAD、远端分支与 `4094cd2` 的祖先关系。产品只读，任务 C 版本为 `206b5e9`。记录实际版本、已有改动和本机网络配置摘要。临时配置只写入隔离产品副本，依赖须与该版本匹配。保留其他工作树和已有服务。
-- 阅读 [运行说明](README.md)、[架构](PROJECT_ARCHITECTURE.md)、[任务 C 现场记录](docs/ACTIVITY_RECOVERY_ACCEPTANCE.md) 与 [调研依据](docs/RESEARCH_AND_NEXT_PHASE.md)。先只读复核 `9440cb45e5ba` 和 `b9081acdc725`，可用 `python scripts/activity_recovery_adapter.py inspect "$RUN_ARTIFACTS"`。中断场预期退出 1，唯一缺口为 `original post-delete verifier`。若本机缺归档，标明缺失，继续可独立完成的工作。旧归档、旧 fixture 和旧业务动作一律不复用。
-- 对照 `scripts/activity_guest.py`、`scripts/ios-target.cjs`、`scripts/run-ios-smoke.sh`、`scripts/device_lock.py`、`scripts/run_ios_expo_go_fixture_flow.py` 和 `scripts/single_plan.py`。先复现缺口，再扩展现有入口与公共检查。保留已有 CLI 和历史证据读取能力。沿用 simctl 管理模拟器和宿主启动，以固定 Maestro CLI 执行页面动作。
+- 读 [协作约定](AGENTS.md)、[README](README.md)、[执行架构](PROJECT_ARCHITECTURE.md)、[任务 C/D 验收](docs/ACTIVITY_RECOVERY_ACCEPTANCE.md) 和 [本轮调研](docs/RESEARCH_AND_NEXT_PHASE.md)。核对 `codex/activity-recovery-adapter`、本地和远端 SHA、`78efec7` 的祖先关系、工作区及产品实际版本。产品基线 `206b5e9`，原仓只读。保留原有改动、配置、其他工作树和来源不明的进程。
+- 旧归档只读。`guest-ready-13` 只验证启动与回查，签发时限 900 秒。任务 C 的 `9440cb45e5ba` 为正常对照，`b9081acdc725` 中断后预期 `evidence_incomplete`。用现有 `inspect` 复核兼容性。若本机缺历史材料，注明缺口并继续独立工作。
+- 从 `scripts/expo_go_readiness.py`、`activity_guest.py`、`run_ios_expo_go_fixture_flow.py`、`run_single_experiment.py` 和 `inspect_single_run.py` 追踪参数、锁、登记和业务派发。先写能复现以下问题的最小反例，再修改现有入口。
 
-## 2. 开发范围
+## 2. 让正式交接可验证
 
-1. **设备和服务归属**　在跨工作树设备锁内核对唯一 Booted、目标 UDID、runtime、宿主版本和可用通道。复用既有锁和子进程继承机制，避免重复加锁。为本轮使用独立的 Metro，记录进程启动身份、实际监听 PID、地址族、地址、端口、工作目录和项目根。区分启动器与实际监听子进程，识别 PID 复用、端口换主和多个归属。已有服务归属不明时停止该路径，另选空闲端口。
-2. **先核实项目再打开**　比较本轮产品路径、API origin、SDK、iOS、`dev=false`、实际 bundle 字节数与 SHA-256。明确区分 `--host localhost`、回环访问 URL 和实际监听。记录 IPv4/IPv6 回环与通配监听，通配须单列，写明现场判据。归属或项目不明时禁止 `openurl`。只定向打开通过核验的 `exp://127.0.0.1:<port>`。
-3. **游客就绪**　固定 JDK 17、Maestro 2.14.0、Expo Go 54.0.7、SDK 54。仅在本轮新建且版本匹配的宿主上按需复用任务 C 的 `-EXHomeIsNuxFinishedDefaultsKey YES`。打开项目后有界等待前台树，语义进入“我的”，复用 `check_guest` 与 `require_page` 核对两次选中个人页及游客提示，执行现有返回首页 flow，再核对选中首页、“推荐”和唯一启用的创建入口。遇到历史账号、聚合菜单、系统弹窗或遮罩时保留首因与现场。禁止猜坐标、点击遮罩背景、退出未知账号、清空 Keychain 或重置已有设备。
-4. **交给实际准备入口**　为本次准备生成唯一请求身份与不可覆盖的私有收据，关联两仓版本、设备和宿主、监听进程、项目、API、bundle、时间边界、源码与原始证据摘要。游客核验早于 fixture 创建，用独立准备 ID，后续消费时再关联真实 run。让 `activity-prepare` 能显式消费该证明，提供无需 fixture、到首个业务动作前即停的检查方式。真实消费与检查模式复用同一段锁内校验。重新比对身份并读取新鲜页面，判断依据包含当前游客身份和页面锚点。只看到首页“推荐”和创建入口时，需补充能排除已登录状态的观察。正式执行时，检查通过与后续派发之间保持同一设备锁。只读预检不占用正式消费机会，重复正式消费、证据缺失、收据过期、页面或服务变化必须拒绝。旧入口及历史 `guest.json` 保留原有用途，单独标识其验证范围。
-5. **失败与收尾**　为启动、hierarchy、回首页和交接设置有界预算，联动 `MAESTRO_DRIVER_STARTUP_TIMEOUT` 的毫秒单位。各阶段记录首个失败、耗时、退出码、超时位置和未执行项。私有目录保存原始 JUnit、页面树、截图、监听快照和清理回读。只处理能证明归属的本轮资源，退出前再次核对进程身份。保留原设备数据和原始启动状态。
+1. **参数与身份**　新 Activity 的正式准备必须显式提供本轮 `--guest-receipt`。缺失时在业务动作前明确停止。兼容历史归档与已有调用约定，旧流程如有必要须明确标识。保存、回看、删除和消息阶段保持各自参数。让收据 ID 与摘要、实际 run、业务 request UUID、准备 attempt、设备、项目、API、bundle 和源码身份能相互核对。现有 `<run_id>:activity-prepare` 只用于描述阶段。提前拒绝已结束、冲突或已有意图的 run，避免误占新收据。
+2. **一次性登记**　复用 `device_lock.py` 的同机同用户私有目录原则，让同一 ID 跨工作树、复制目录和进程竞争时最多一个正式使用者。保留原收据、旧标记及其判定能力。区分登记、派发和已确认的结果，处理各落盘边界的失败和中断。见到单边标记、损坏或状态不明时只读诊断，禁止删标记后重试。单测使用临时登记根，不污染运行目录。
+3. **新鲜观察**　在同一设备锁内复查游客个人页两次和首页。派发前再次确认有效期、收据摘要、设备和 Metro 身份仍匹配，监听归属需能识别 PID 复用。覆盖开始回查时有效、结束时已过期的情况。单独回查只做页面导航与核验，保持正式使用机会。
+4. **原件与归档**　Bootstrap、Profile、Home 和正式回查分目录保存 JUnit、日志、页面树及截图，防止同名覆盖。核验必需证据清单、路径、摘要、设备和 flow。将原始收据、回查结果、消费凭据与准备阶段建立可离线复核的关联。新协议在 `inspect` 和 `finalize` 缺少必要证据时拒绝完整通过。保留首因和旧版本结果。
 
-## 3. 验收与交付
+## 3. 先做离线反例，再做一次设备正常场
 
-| 层次 | 必须检查 |
+- 用真实子进程和隔离临时目录验证两个工作树同时使用同一 ID、复制后重复使用、登记中断、登记完成但派发前退出、错 run 或错 request、缺失 JUnit、收据超时和设备变化。计数至少覆盖正式登记成功数、准备派发数和业务写入数。对照验证只读回查后仍能正式使用。旧消息流程及 Activity 后续阶段单独验证。此组故障注入全部离线。
+- 执行专项与全量 unittest、Python 编译和相关入口帮助、Bash 与 Node 语法、Maestro 2.14.0 全部 YAML 语法、变更选例和差异检查。先提交已验证的执行代码，再在干净 HEAD 上实测。记录真实代码、产品、bundle、工具和设备身份。改动执行代码后使用新 run 重新验收。
+- 使用本轮可独占的新 iOS Simulator、Expo Go 54.0.7、SDK 54、JDK 17、固定 Maestro CLI、隔离产品副本、自有 Metro 和本机专用空库。先确认唯一 Booted 和设备锁，再按 README 签发全新收据。启动新 iOS fixture 后执行 `fixture_flow activity-prepare --guest-receipt "$GUEST_READY_DIR/guest-readiness.json"`。后续命令省略收据参数。只使用本场合成 A。旧账号、遮罩或对象归属不明时停止当前路径，保留现场。
+
+| 检查点 | 通过条件 |
 | --- | --- |
-| 离线回归 | 正常路径、重复消费或并发争用、锁冲突、多台 Booted、宿主错版、PID 复用、端口换主、通配监听、项目或 bundle 错配、旧账号、重复控件、遮罩、过期收据、两次加锁间页面变更、超时和清理失败。对拒绝路径断言实际调用次数，校验没有越过失败阶段。 |
-| 仓库检查 | 专项和全量 unittest、Python 编译与相关入口帮助、Bash 和 Node 语法、固定 Maestro 全部 YAML 语法、`git diff --check`。核对 `single_plan.py plan --changed ...` 的命中与未映射项，保留 `execution=not_run` 的含义。 |
-| 真实 Simulator | 先将测试通过的执行代码提交，在干净 HEAD 上跑一次新设备启动 → 游客个人页两次 → 首页 → 交接检查。记录实际源码版本、设备、监听、bundle、JUnit、页面与清理证据。止于交接，不输入凭据、不创建业务 fixture、不发送消息、不保存或删除 Activity。分别报告动作派发与实际可观察的请求数，缺少服务端观测时标为未观察。 |
-| 失败处理 | 遇可恢复的环境故障时保留第一次失败，在全新证据目录重试。改动执行代码后从新的干净提交复验。若设备条件仍阻塞，列出实测停止位置与最小缺口，交付已完成的独立检查。 |
+| 正式准备 | 原件摘要一致，消费只成功一次，先登记再派发，阶段 JUnit 成功。收据、run、request 与 attempt 可追溯。认证到达另计。 |
+| 保存和详情 | 精确标题 `AutoTest private practice <run_id>`，`activity.title-input` 与 `activity.save`，创建 POST 1 次 201，原始创建收据、保存绑定、owner、ID 和只读数据库一致，私有无视频。 |
+| 回看和删除 | 从“我的”内部训练分栏确认唯一目标行、行内唯一启用的 `profile.activity.delete`、弹窗语义和唯一确认控件。确认一次，DELETE 1 次 200。底部训练页读取 mock 数据。 |
+| 最终核验 | 同 ID 详情 404 且错误码 `TENNIS_ACTIVITY_NOT_FOUND`，Profile 列表 200、匹配 1 → 0，独立只读查询原行 1、已软删除、视频 0。正常场完成 collect、独立 cleanup、finalize 与离线 inspect。 |
 
-更新 README 的真实复跑命令、架构和验收记录。检查工作区、暂存范围、私有产物忽略状态、产品与网络配置摘要。只提交本任务的 AutoTest 改动，author 和 committer 使用 `05T1925 <188855832+05T1925@users.noreply.github.com>`。在同一专项分支分批正常推送并回读远端 SHA。最终报告给出执行代码 SHA、文档 SHA、GitHub 链接、首次失败、各阶段结果、私有证据路径、资源清理和剩余阻塞。
+写入结果未知时只按原身份及到达记录回查。保留 `unknown` 或证据缺口，禁止补写历史成功、重发保存或再次确认删除。准备失败也要独立回读已创建的资源。清理仅限本轮可证明归属的 fixture、schema、临时目录、监听、锁和自建设备，复核原设备状态及产品配置摘要。
+
+## 4. 交付
+
+更新 README、架构、验收和实际复跑命令。检查暂存区、敏感信息及私有产物忽略状态。仅提交本任务的 AutoTest 改动，以 `05T1925 <188855832+05T1925@users.noreply.github.com>` 作为作者和提交者，按批正常推送原专项分支并回读 SHA。报告分别列出离线故障注入、真实准备与业务动作计数、各层判定、首次失败、清理结果、私有证据路径、提交链接和未验证项。
