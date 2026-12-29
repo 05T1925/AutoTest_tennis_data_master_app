@@ -24,26 +24,26 @@ class ActivityGuestTest(unittest.TestCase):
 
     def test_two_guest_observations_then_home(self):
         self.observe((None, self.profile), (None, self.profile), (None, self.home))
-        self.tap.assert_called_once()
+        self.assertEqual(self.tap.call_count, 2)
 
     def test_late_session_dialog_and_overlay_block_navigation(self):
         for stale in ('Mobile A abcdef123456', '编辑资料', 'Bottom Sheet', 'Developer Menu',
                       '退出登录', '取消', '登录 / 注册', 'Development servers', '不允许', 'Don’t Allow'):
             with self.subTest(stale=stale), self.assertRaises(guest.FlowError):
                 self.observe((None, self.profile), (None, node('', self.profile, node(stale))))
-        self.tap.assert_not_called()
+        self.assertEqual(self.tap.call_count, 10)
 
     def test_timeout_never_taps(self):
         with self.assertRaises(AgentStepError):
             self.observe((None, self.profile), AgentStepError('hierarchy_timeout'))
-        self.tap.assert_not_called()
+        self.assertEqual(self.tap.call_count, 1)
 
     def test_background_home_is_rejected(self):
         with self.assertRaises(guest.FlowError):
             self.observe((None, self.profile), (None, self.profile), (None, node('', self.home, node('Bottom Sheet'))))
 
     def test_failed_home_navigation_stops_before_home_capture(self):
-        self.tap.return_value = {'status': 'failed'}
+        self.tap.side_effect = [{'status': 'passed'}, {'status': 'failed'}]
         with self.assertRaisesRegex(guest.FlowError, 'guest_home_navigation_failed'):
             self.observe((None, self.profile), (None, self.profile))
-        self.tap.assert_called_once()
+        self.assertEqual(self.tap.call_count, 2)

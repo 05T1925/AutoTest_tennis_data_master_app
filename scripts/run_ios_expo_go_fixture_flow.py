@@ -609,15 +609,13 @@ def run(app_repo: Path, fixture_path: Path, device: str, stage: str, artifacts_r
             handoff = None
             if guest_receipt is not None:
                 from scripts.expo_go_readiness import verify_guest_handoff
-                consumed = artifacts_root / "guest-handoff-consumed.json"
-                if consumed.exists() or consumed.is_symlink():
-                    raise FlowError("guest_handoff_already_consumed")
                 handoff_dir = artifacts_root / "guest-handoff-recheck"
                 handoff = verify_guest_handoff(Path(guest_receipt), app_repo, device, env, handoff_dir)
-                write_private(consumed, {
-                    **handoff, "run_id": fixture["run_id"], "stage": stage,
-                    "consumed_at": time.time(),
-                })
+                from scripts.expo_go_readiness import consume_guest_handoff
+                consume_guest_handoff(
+                    Path(guest_receipt), handoff, run_id=fixture["run_id"], stage=stage,
+                    request_id=f"{fixture['run_id']}:{stage}",
+                )
             identity = {
                 "run_id": fixture["run_id"], "schema": fixture["schema"], "simulator": installed,
                 "device_alias": env.get("IOS_DEVICE_ALIAS", installed["name"]), "device_id": device,

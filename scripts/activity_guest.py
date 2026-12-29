@@ -42,6 +42,10 @@ def check_guest(device, folder, env):
         capture_screenshot(device, folder / f"{name}.png", env)
         require_page(tree, profile=profile)
 
+    profile_flow = ROOT / "maestro/ios-expo-go-readiness-profile.yaml"
+    profile_result = run_maestro(profile_flow, folder, env, device)
+    if profile_result["status"] != "passed":
+        raise FlowError("guest_profile_navigation_failed")
     observe("profile-first", True)
     observe("profile-second", True)
     flow = ROOT / "maestro/ios-expo-go-readiness-home.yaml"

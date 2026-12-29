@@ -42,7 +42,9 @@ class ExpoGoReadinessTest(unittest.TestCase):
     def test_receipt_is_immutable_and_expiry_is_enforced(self):
         path = self.root / "guest-readiness.json"
         value = {"schema": readiness.SCHEMA, "status": "passed", "receipt_id": "r",
-                 "expires_at": 0, "source_hashes": readiness._source_hashes(), "metro": {},
+                 "expires_at": 0, "source_hashes": readiness._source_hashes(),
+                 "metro": {"sdk_version": "54.0.0"}, "listener": {"pid": 1},
+                 "installed": {"name": "sim"}, "api_origin": "http://127.0.0.1",
                  "device_id": "12345678-1234-1234-1234-123456789ABC"}
         path.write_text(json.dumps(value)); path.chmod(0o600)
         with self.assertRaisesRegex(FlowError, "expired"):
@@ -53,13 +55,46 @@ class ExpoGoReadinessTest(unittest.TestCase):
     def test_receipt_source_change_is_rejected_before_device_calls(self):
         path = self.root / "guest-readiness.json"
         value = {"schema": readiness.SCHEMA, "status": "passed", "receipt_id": "r",
-                 "expires_at": 9999999999, "source_hashes": {"wrong": "hash"}, "metro": {},
+                 "expires_at": 9999999999, "source_hashes": {"wrong": "hash"},
+                 "metro": {"sdk_version": "54.0.0"}, "listener": {"pid": 1},
+                 "installed": {"name": "sim"}, "api_origin": "http://127.0.0.1",
                  "device_id": "12345678-1234-1234-1234-123456789ABC"}
         path.write_text(json.dumps(value)); path.chmod(0o600)
         with patch.object(readiness, "simulator_identity") as sim, self.assertRaisesRegex(
                 FlowError, "source_changed"):
             readiness.verify_guest_handoff(path, self.app, value["device_id"], self.env, reobserve=False)
         sim.assert_not_called()
+
+    def test_receipt_requires_all_identity_fields_before_device_calls(self):
+        path = self.root / "guest-readiness.json"
+        value = {
+            "schema": readiness.SCHEMA, "status": "passed",
+            "receipt_id": "r", "device_id": "12345678-1234-1234-1234-123456789ABC",
+            "expires_at": 9999999999, "source_hashes": readiness._source_hashes(),
+        }
+        path.write_text(json.dumps(value)); path.chmod(0o600)
+        with self.assertRaisesRegex(FlowError, "identity_missing"):
+            readiness._validate_receipt(value, path)
+
+    def test_consumption_is_atomic_and_bound_to_original_receipt_directory(self):
+        receipt = self.root / "guest-readiness.json"
+        receipt.write_text("{}"); receipt.chmod(0o600)
+        handoff = {"receipt_id": f"r-{self.root.name}", "device_id": "d"}
+        first = readiness.consume_guest_handoff(receipt, handoff, run_id="run-a",
+                                                stage="activity-prepare", request_id="req-a")
+        self.assertEqual(first["run_id"], "run-a")
+        marker = receipt.parent / "guest-readiness-consumed.json"
+        self.assertTrue(marker.is_file())
+        with self.assertRaisesRegex(FlowError, "already_consumed"):
+            readiness.consume_guest_handoff(receipt, handoff, run_id="run-b",
+                                            stage="activity-prepare", request_id="req-b")
+        copied = self.root / "copied-run"
+        copied.mkdir()
+        copied_receipt = copied / receipt.name
+        copied_receipt.write_bytes(receipt.read_bytes()); copied_receipt.chmod(0o600)
+        with self.assertRaisesRegex(FlowError, "already_consumed"):
+            readiness.consume_guest_handoff(copied_receipt, handoff, run_id="run-c",
+                                            stage="activity-prepare", request_id="req-c")
 
     def test_manifest_digest_can_change_while_bundle_identity_stays_stable(self):
         before = {"sdk_version": "54.0.0", "project_root": "/app", "bundle_sha256": "b",
@@ -77,7 +112,7 @@ class ExpoGoReadinessTest(unittest.TestCase):
 
     def test_bootstrap_flow_handles_only_semantic_system_prompts(self):
         flow = (readiness.ROOT / "maestro/ios-expo-go-readiness-bootstrap.yaml").read_text()
-        self.assertIn("在“Expo Go”中打开", flow)
+        self.assertIn("^(打开|Open)$", flow)
         self.assertIn("不允许", flow)
         self.assertNotIn("point:", flow)
         self.assertIn("^推荐$", flow)

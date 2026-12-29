@@ -111,15 +111,63 @@ def _source_hashes() -> dict:
 def _validate_receipt(receipt: dict, path: Path) -> None:
     if receipt.get("schema") != SCHEMA or receipt.get("status") != "passed":
         raise FlowError("guest_handoff_not_passed")
-    if receipt.get("receipt_id") or not receipt.get("device_id") or not receipt.get("metro"):
-        if not receipt.get("receipt_id"):
-            raise FlowError("guest_handoff_identity_missing")
+    required = (
+        "schema", "status", "receipt_id", "device_id", "installed",
+        "metro", "api_origin", "listener", "source_hashes", "expires_at",
+    )
+    if any(key not in receipt or receipt[key] in (None, "", {}) for key in required):
+        raise FlowError("guest_handoff_identity_missing")
     if receipt.get("expires_at", 0) < time.time():
         raise FlowError("guest_handoff_expired")
     if receipt.get("source_hashes") != _source_hashes():
         raise FlowError("guest_handoff_source_changed")
     if path.is_symlink() or (path.stat().st_mode & 0o077):
         raise FlowError("guest_handoff_permissions")
+
+
+def consume_guest_handoff(receipt_path: Path, handoff: dict, *, run_id: str, stage: str,
+                          request_id: str) -> dict:
+    """Atomically reserve the immutable receipt directory for one formal consumer."""
+    receipt_path = receipt_path.expanduser().resolve()
+    receipt_id = handoff.get("receipt_id")
+    if not isinstance(receipt_id, str) or not receipt_id:
+        raise FlowError("guest_handoff_identity_missing")
+    registry = ROOT / "artifacts" / ".guest-readiness-consumed"
+    registry.mkdir(mode=0o700, parents=True, exist_ok=True)
+    marker = registry / (hashlib.sha256(receipt_id.encode()).hexdigest() + ".json")
+    sibling_marker = receipt_path.parent / "guest-readiness-consumed.json"
+    payload = {
+        **handoff, "run_id": run_id, "stage": stage, "request_id": request_id,
+        "receipt_path": str(receipt_path), "consumed_at": time.time(),
+    }
+    encoded = (json.dumps(payload, ensure_ascii=True, sort_keys=True) + "\n").encode()
+    try:
+        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        raise FlowError("guest_handoff_already_consumed") from None
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        sibling_fd = os.open(sibling_marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(sibling_fd, "wb") as stream:
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except FileExistsError:
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+        raise FlowError("guest_handoff_already_consumed") from None
+    except Exception:
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+        raise
+    return payload
 
 
 def verify_guest_handoff(receipt_path: Path, app_repo: Path, device: str, env: dict,
