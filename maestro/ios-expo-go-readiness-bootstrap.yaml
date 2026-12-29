@@ -2,7 +2,7 @@ appId: host.exp.Exponent
 name: Bootstrap Expo Go into the verified project
 ---
 - extendedWaitUntil:
-    visible: '^(打开|Open|推荐)$'
+    visible: '^(打开|Open|推荐|登录后使用我的页)$'
     timeout: 90000
 - runFlow:
     when:
@@ -12,7 +12,7 @@ name: Bootstrap Expo Go into the verified project
           text: '^(打开|Open)$'
           retryTapIfNoChange: false
 - extendedWaitUntil:
-    visible: '^(允许“Expo Go”使用你的位置？|Allow [“"]Expo Go[”"] to use your location\?|推荐)$'
+    visible: '^(允许“Expo Go”使用你的位置？|Allow [“"]Expo Go[”"] to use your location\?|推荐|登录后使用我的页)$'
     timeout: 90000
 - runFlow:
     when:
@@ -20,6 +20,6 @@ name: Bootstrap Expo Go into the verified project
     commands:
       - tapOn: '^(不允许|Don[’'']t Allow)$'
 - extendedWaitUntil:
-    visible: '^推荐$'
+    visible: '^(推荐|登录后使用我的页)$'
     timeout: 90000
 - assertNotVisible: '^(Bottom Sheet|Developer Menu|Continue)$'

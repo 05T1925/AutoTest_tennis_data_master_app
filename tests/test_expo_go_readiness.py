@@ -113,9 +113,10 @@ class ExpoGoReadinessTest(unittest.TestCase):
     def test_bootstrap_flow_handles_only_semantic_system_prompts(self):
         flow = (readiness.ROOT / "maestro/ios-expo-go-readiness-bootstrap.yaml").read_text()
         self.assertIn("^(打开|Open)$", flow)
+        self.assertIn("登录后使用我的页", flow)
         self.assertIn("不允许", flow)
         self.assertNotIn("point:", flow)
-        self.assertIn("^推荐$", flow)
+        self.assertIn("推荐|登录后使用我的页", flow)
 
     def test_profile_navigation_is_semantic_and_does_not_login(self):
         flow = (readiness.ROOT / "maestro/ios-expo-go-readiness-profile.yaml").read_text()
