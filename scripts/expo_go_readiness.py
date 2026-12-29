@@ -94,6 +94,12 @@ def _same_listener(before: dict, after: dict) -> None:
             raise FlowError("metro_listener_changed")
 
 
+def _same_metro(before: dict, after: dict) -> None:
+    for key in ("sdk_version", "project_root", "bundle_sha256", "bundle_bytes"):
+        if before.get(key) != after.get(key):
+            raise FlowError("guest_handoff_metro_changed")
+
+
 def _receipt_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -140,8 +146,7 @@ def verify_guest_handoff(receipt_path: Path, app_repo: Path, device: str, env: d
     if installed != receipt["installed"]:
         raise FlowError("guest_handoff_simulator_changed")
     metro = metro_identity(app_repo, int(env["IOS_METRO_PORT"]), origin, env)
-    if metro != receipt["metro"]:
-        raise FlowError("guest_handoff_metro_changed")
+    _same_metro(receipt["metro"], metro)
     listener = listener_snapshot(int(env["IOS_METRO_PORT"]), app_repo / "app", env)
     _same_listener(receipt["listener"], listener)
     evidence = {}
@@ -186,6 +191,8 @@ def create_guest_handoff(app_repo: Path, device: str, output: Path, env: dict) -
         check_guest(device, evidence, env)
         after = listener_snapshot(port, app_repo / "app", env)
         _same_listener(listener, after)
+        after_metro = metro_identity(app_repo, port, origin, env)
+        _same_metro(metro, after_metro)
         if simulator_identity(device, env) != installed:
             raise FlowError("guest_handoff_simulator_changed")
         receipt = {

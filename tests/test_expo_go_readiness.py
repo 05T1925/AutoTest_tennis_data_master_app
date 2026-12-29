@@ -61,6 +61,14 @@ class ExpoGoReadinessTest(unittest.TestCase):
             readiness.verify_guest_handoff(path, self.app, value["device_id"], self.env, reobserve=False)
         sim.assert_not_called()
 
+    def test_manifest_digest_can_change_while_bundle_identity_stays_stable(self):
+        before = {"sdk_version": "54.0.0", "project_root": "/app", "bundle_sha256": "b",
+                  "bundle_bytes": 10, "manifest_sha256": "old"}
+        after = dict(before, manifest_sha256="new")
+        readiness._same_metro(before, after)
+        with self.assertRaisesRegex(FlowError, "metro_changed"):
+            readiness._same_metro(before, dict(after, bundle_sha256="other"))
+
     def test_activity_runner_rejects_handoff_for_non_prepare_stage(self):
         from scripts import run_ios_expo_go_fixture_flow as runner
         with self.assertRaisesRegex(FlowError, "only_for_activity_prepare"):
