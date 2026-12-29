@@ -275,6 +275,21 @@ Activity 列表 flow 已纠正为 `我的` 页的 ProfileActivityRow 路径。�
 
 修复后新建的 Activity prepare run `f2b372d4f27d` 在 37 秒后因首页锚点 `打开创建菜单|先选择这次记录的类型` 不可见而失败；没有创建、保存或删除请求。fixture 进程随后异常退出，独立记录保留旧 schema 残留并新启 fixture run `6eee589683bd`；这两个 schema 必须在收尾时分别回读清理。Maestro MCP 的两次实时 `inspect_screen` 在失败后均报告设备不可达；设备锁内只读 `simctl list devices --json` 后显示 UDID 仍为 Booted，但按门禁没有继续写操作。Activity UI 创建、Profile 回看和删除本轮均未运行，不能写成通过。
 
+## 2026-12-29 任务 E 游客收据正式消费
+
+真实归档为 artifacts/ios-run/task-e-47eaa92a433f-retry/，run 47eaa92a433f，设备 78EBB2B3-9145-4FF8-9AA5-1EFDC73AF143，Expo Go 54.0.7，SDK 54.0.0，Metro bundle SHA-256 9bcf2f82392dc46d541115747c0e501e57fa014f0306bf4f11b74b806bf5691f。正式准备命令必须显式携带 --guest-receipt，后续保存、回看和删除阶段不复用该参数。
+
+复核命令如下，均为只读收尾操作。
+
+~~~bash
+PYTHONPATH=. "$PY" scripts/run_single_experiment.py finalize \
+  --manifest "$RUN_ARTIFACTS/manifest.json"
+PYTHONPATH=. "$PY" scripts/activity_recovery_adapter.py inspect "$RUN_ARTIFACTS" \
+  --lookup-receipt verified-by-id.json --cleanup-observation cleanup.json
+~~~
+
+本轮创建到达 1 次、删除到达 1 次，响应各自配对。首次 artifact 权限失败保留在 artifacts/ios-run/task-e-47eaa92a433f/，没有业务写入。Task E 未执行真实删除后进程中断、消息实验、Agent CLI 或 Agent MCP。
+
 ## 2026-12-26 新建 Activity 列表回看与安全删除
 
 本轮现场基线为 AutoTest 9e2536bf1580deba031bdd84bc7b9c43ba2a84e6，产品 b6b157f315fba9dbb9f25f39eff4bc38b9d913cd。AutoTest 起始工作区干净且 origin/main 同 SHA；产品保留 app/app/(tabs)/profile.tsx 与 app/app/create-activity.tsx 两处用户改动。此前 run 72a55e49f70b 的 fixture 和本地收据检查确认没有已有 Activity，因此本轮用隔离 fixture 建立新对象，没有重放旧 run 写操作。
