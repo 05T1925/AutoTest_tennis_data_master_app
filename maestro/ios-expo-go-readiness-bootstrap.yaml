@@ -1,11 +1,10 @@
 appId: host.exp.Exponent
 name: Bootstrap Expo Go into the verified project
 ---
-- runFlow:
-    when:
-      visible: '^(在“Expo Go”中打开？|Open in [“"]Expo Go[”"]\?)$'
-    commands:
-      - tapOn: '^(打开|Open)$'
+- extendedWaitUntil:
+    visible: '^(打开|Open)$'
+    timeout: 90000
+- tapOn: '^(打开|Open)$'
 - extendedWaitUntil:
     visible: '^(允许“Expo Go”使用你的位置？|Allow [“"]Expo Go[”"] to use your location\?|推荐)$'
     timeout: 90000
