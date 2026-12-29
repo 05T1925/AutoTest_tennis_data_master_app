@@ -251,17 +251,27 @@ def _check_arrivals(summary, activity_id, *, complete):
 
 
 def _lookup_check(lookup, identity, activity_id):
-    require(isinstance(lookup, dict) and lookup.get("read_only") is True, "Activity lookup must be read-only")
+    require(isinstance(lookup, dict), "Activity lookup must be read-only")
+    legacy_database_receipt = lookup.get("database_read_only") is True
+    require(lookup.get("read_only") is True or legacy_database_receipt,
+            "Activity lookup must be read-only")
     require(lookup.get("run_id") == identity["run_id"] and lookup.get("schema") == identity["schema"],
             "Activity lookup identity mismatch")
     require(lookup.get("owner_user_id") == identity["owner_user_id"]
             and lookup.get("activity_id") == activity_id, "Activity lookup object mismatch")
-    require(lookup.get("database_transaction") == "read_only", "Activity lookup database is not read-only")
+    if not legacy_database_receipt:
+        require(lookup.get("database_transaction") == "read_only",
+                "Activity lookup database is not read-only")
     state = lookup.get("status") or lookup.get("db_status")
     if state == "activity_soft_deleted":
-        require(lookup.get("detail_status") == 404 and lookup.get("training_matches") == 0
-                and isinstance(lookup.get("deleted_at"), str) and lookup["deleted_at"],
-                "soft-deleted Activity lookup mismatch")
+        if legacy_database_receipt:
+            require(lookup.get("count") == 1 and lookup.get("video_count") == 0
+                    and isinstance(lookup.get("deleted_at"), str) and lookup["deleted_at"],
+                    "soft-deleted Activity database lookup mismatch")
+        else:
+            require(lookup.get("detail_status") == 404 and lookup.get("training_matches") == 0
+                    and isinstance(lookup.get("deleted_at"), str) and lookup["deleted_at"],
+                    "soft-deleted Activity lookup mismatch")
     elif state == "activity_exists_private":
         require(lookup.get("detail_status") == 200 and lookup.get("training_matches") == 1,
                 "active Activity lookup mismatch")

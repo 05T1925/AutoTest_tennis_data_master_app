@@ -107,6 +107,18 @@ class ActivityRecoveryEvidenceTest(unittest.TestCase):
         self.assertFalse(result["replay_allowed"])
         self.assertEqual(read_arrivals(self.root, result["identity"])["delete_count"], 1)
 
+    def test_historical_database_read_only_receipt_is_valid_lookup(self):
+        lookup = {
+            "run_id": RUN, "schema": SCHEMA, "owner_user_id": OWNER,
+            "activity_id": ACTIVITY_ID, "database_read_only": True,
+            "status": "activity_soft_deleted", "count": 1,
+            "deleted_at": "2026-12-28T00:00:00Z", "video_count": 0,
+        }
+        with patch("scripts.activity_recovery_evidence.inspect_run", return_value=self.inspect_stub()):
+            result = evaluate_activity(self.root, lookup=lookup)
+        self.assertEqual(result["status"], "passed", result)
+        self.assertEqual(result["lookup"], {"read_only": True, "status": "activity_soft_deleted"})
+
     def test_duplicate_delete_fails_even_when_every_response_is_200(self):
         write(self.root / "activity-arrivals.jsonl",
               "".join(json.dumps(item) + "\n" for item in arrival_events(delete_count=2)))

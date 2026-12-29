@@ -529,6 +529,21 @@ class InspectSingleRunTest(unittest.TestCase):
         _, save = self.begin(RunRecorder(rec.path), 1)
         self.assertEqual(save["stage"], "activity-save-detail")
 
+    def test_collect_indexes_guest_handoff_archive_and_confirmation(self):
+        rec = self.recorder(task="activity.profile.review")
+        write(rec.run_dir / "guest-handoff.json", {
+            **IDENTITY, "receipt_id": "receipt", "receipt_sha256": "a" * 64,
+            "run_id": RUN, "schema": self.fixture["schema"],
+        })
+        write(rec.run_dir / "guest-handoff-state.json", {
+            **IDENTITY, "receipt_id": "receipt", "receipt_sha256": "a" * 64,
+            "run_id": RUN, "schema": self.fixture["schema"],
+        })
+        rec.collect()
+        manifest = json.loads(rec.path.read_text())
+        self.assertIn("guest-handoff.json", manifest["evidence"]["files"])
+        self.assertIn("guest-handoff-state.json", manifest["evidence"]["files"])
+
     def test_arrival_collection_rejects_replaced_source_or_snapshot(self):
         rec = self.recorder(task="activity.profile.review")
         source = self.lifetime / "activity-arrivals.jsonl"

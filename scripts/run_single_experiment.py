@@ -38,6 +38,8 @@ ROOT_RECEIPTS = {
     "database.json": "verify", "save-intent.json": "save_intent", "delete-intent.json": "delete_intent",
     "save-binding.json": "save_binding",
     "verified-by-id.json": "verify", "cleanup.json": "cleanup",
+    "guest-handoff.json": "guest_handoff",
+    "guest-handoff-state.json": "guest_handoff_state",
 }
 
 
@@ -345,6 +347,12 @@ class RunRecorder:
         for name, key in ROOT_RECEIPTS.items():
             path = self.run_dir / name
             if not path.exists():
+                continue
+            if name in ("guest-handoff.json", "guest-handoff-state.json"):
+                # Handoff archives carry run identity inside their registration/state
+                # records and are validated by inspect_single_run. Do not apply the
+                # generic business receipt shape to these historical-compatible files.
+                self.evidence[key] = self._index(path)
                 continue
             record = json.loads(_read(path))
             _match(record, "Business receipt", run_id=m["run_id"], schema=m["fixture"]["schema"])
