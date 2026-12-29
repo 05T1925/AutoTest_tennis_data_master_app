@@ -191,3 +191,41 @@ fixture 现在收到完整的 ASGI 末块后，先持久化应用生成的响应
 ### 复检
 
 先保留旧会话、重复控件、遮罩、系统弹窗、超时及认证到达反例，再实现门禁。最终 Activity 专项 52 项、fixture 到达 8 项、全量 unittest 339 项通过。Python 编译、24 个 Python 入口帮助、Bash、Node、固定 Maestro 26 个 YAML 语法和 diff 检查通过。变更选例 unmapped=[]，execution=not_run。全量命令为 `PYTHONPATH=. "$PY" -B -m unittest discover -s tests -v`。检查日志见 `checks-j5dohtr_/`。
+
+## 任务 D · Expo Go 启动准备与游客交接
+
+本轮沿用 codex/activity-recovery-adapter，产品仓保持只读。执行代码分批提交并推送到 GitHub。
+
+| 提交 | 内容 |
+| --- | --- |
+| [4191103](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/4191103346aaeee53c800eccf89d978aacacdf0e) | 收据完整字段校验、全局原子消费 registry、跨目录防重、Profile 复核入口 |
+| [f483faa](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/f483faae0a1a3ef25a4109c5f3091a15c9294767) | Profile flow 接受已在游客 Profile 的复核起点 |
+| [d79b786](https://github.com/05T1925/AutoTest_tennis_data_master_app/commit/d79b786da6b66d24932c7d1234c4ae67c7cf4923) | Bootstrap 接受已在游客 Profile 的 Expo Go 启动状态 |
+
+### 离线验证
+
+- 目标替身测试 27 项通过。全量 unittest 在 f483faa 上为 349 项通过，最终 YAML-only 提交后的目标测试仍为 27 项通过。
+- Python 编译、Bash 语法、Node --check、git diff --check 通过。Maestro CLI 2.14.0 与 JDK 17 检查 29 个 YAML，0 errors。
+- single_plan.py plan 返回 execution=not_run、unmapped=[]。
+- 新增反例覆盖收据缺字段、过期、源码变化、并发消费和复制到另一 artifact 目录后的重复消费。测试中的消费 marker 位于被忽略的私有目录，已在收尾删除。
+
+### 真实 Simulator 验收
+
+设备为 Tennis-TaskD-readiness-110504，UDID 3591697C-2A6D-4AF5-B06C-3025C88B9325，iOS 27.0。Expo Go 54.0.7，SDK 54.0.0，Maestro 2.14.0，JDK 17。临时产品副本为 /private/tmp/tennis-task-d-readiness/app，API origin 为 http://127.0.0.1:18092。Metro PID 49275，工作目录为该 app 目录，实际监听 *:18093，bundle 为 6,641,471 字节，SHA-256 为 13a5208fa08cb2823926ae1a10f2289472128281069bd18d2fb5a41464884822。
+
+最终通过证据位于 artifacts/ios-run/task-d-readiness/guest-ready-13/。guest-readiness.json 的 receipt ID 为 7d47bba3-10a5-469b-88ff-4c149fae6754，状态为 passed。该场完成受控 Expo Go 启动、系统弹窗处理、游客 Profile 两次观察、回首页、“推荐”和唯一创建入口核验。只读回查位于 guest-ready-13/recheck/，重新验证了同一设备、同一安装身份、同一项目根、同一 bundle 和监听 PID，并再次采集 Profile 与 Home 证据。
+
+保留的失败证据为 guest-ready-11/ 和 guest-ready-12/。前者首因是复核时 Profile flow 无条件等待首页“推荐”，后者首因是设备已停在游客 Profile 而 Bootstrap 只接受首页入口。两次均在业务写入前停止，分别保存了原始 JUnit、Maestro 日志、hierarchy、截图和 XCTest 诊断。修复后从新提交和新证据目录重跑通过。
+
+本轮没有输入账号凭据，没有创建 fixture，没有运行 activity-prepare，没有创建或删除 Activity，没有发送消息，也没有执行 API/数据库业务 verifier、Agent CLI 或 Agent MCP。正式消费收据的路径已由替身覆盖并在 activity-prepare 入口实现，但本轮按任务边界只做只读 handoff recheck，因此最终真实收据未写入消费 marker。
+
+### 清理与环境状态
+
+- 已停止本轮 Metro 与专用 PostgreSQL，18092、18093、55512 均无监听。
+- 已删除 Tennis-TaskD-readiness-110504 Simulator 及 /private/tmp/tennis-task-d-readiness 临时产品副本。保留 artifacts/ios-run/task-d-readiness/ 私有证据。
+- Tennis-AutoTest-A 已恢复 Booted。没有清除原设备账号、Keychain 或应用数据。
+- 产品仓仍为 codex/app-android-message-flows、HEAD 206b5e9609143fb49fcc2b9ab71b206c05ce1907，工作区保持原样。AutoTest 远端分支已回读为 d79b786da6b66d24932c7d1234c4ae67c7cf4923。
+
+### 下一阶段提示
+
+在全新 run 和专用 fixture 上显式消费 guest-readiness.json，验证消费 marker 在正式 activity-prepare 前原子落盘，随后继续 Activity 保存、列表回看和安全删除闭环。消费结果未知时只做只读恢复，禁止重发保存或删除。真实设备仍需分别保留 JUnit、设备身份、Metro bundle、API 到达、只读数据库和 cleanup 收据，并继续区分固定 Maestro CLI、Agent CLI 与 Agent MCP。

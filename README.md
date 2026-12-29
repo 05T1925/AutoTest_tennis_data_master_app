@@ -230,27 +230,29 @@ python adapters/tennis_backend/probe_activity_api.py --app-repo "$APP_REPO" --pl
 
 按 [iOS 指南](docs/IOS_VALIDATION.md) 准备唯一 Booted 的专用设备、JDK 17、Maestro 2.14.0 和产品 checkout。导出 `APP_REPO`、`TENNIS_APP_NETWORK_CONFIG`、`MAESTRO_BIN`、`IOS_DEVICE_ID` 与 `IOS_METRO_PORT`。Metro 使用 `--no-dev`，核对实际监听地址、所属进程和项目根。每次设备操作由相应入口加锁，避免嵌套持锁。
 
-**Activity 游客准备**　先在已验证项目中进入游客“我的”页。`NEW_GUEST_DIR` 指向已有私有父目录下全新的子目录。执行以下命令核对两次游客页，返回首页，再核对创建入口。
+**Expo Go 启动与 Activity 游客准备**　先为本轮启动独立 Metro，并用 lsof 记录监听 PID、地址和工作目录。GUEST_READY_DIR 必须是不存在的私有目录。受控入口会在设备锁内核对 Expo Go、Metro 项目、bundle、监听归属，定向打开已验证的回环 URL，连续观察游客 Profile 两次，再返回首页。
 
 ~~~bash
 umask 077
-PYTHONPATH=. python -B -m scripts.activity_guest --device "$IOS_DEVICE_ID" --output "$NEW_GUEST_DIR"
+PYTHONPATH=. python -B -m scripts.expo_go_readiness \
+  --app-repo "$APP_REPO" --device "$IOS_DEVICE_ID" --output "$GUEST_READY_DIR"
 ~~~
 
-确认 `guest.json`、截图、三份页面树及 JUnit 后，启动本场 iOS fixture。`FIXTURE_TMP_ROOT` 是本轮新建的私有临时根。数据库要求与上文相同。保持该终端运行。
+该命令生成不可覆盖的 guest-readiness.json、三份页面树、截图、JUnit 和监听快照。它不会输入凭据、启动 fixture 或派发业务写入。收据绑定设备、Expo Go、Metro bundle、实际监听 PID、地址、项目根、源码摘要和过期时间。
 
 ~~~bash
 TMPDIR="$FIXTURE_TMP_ROOT" TENNIS_API_ENV=development python adapters/tennis_backend/mobile_message_fixture.py \
   --app-repo "$APP_REPO" serve --platform ios
 ~~~
 
-在另一终端激活相同 Python 环境，导出 `TENNIS_API_ENV=development` 并恢复上文环境变量，从本场输出设置 `FIXTURE_FILE` 和 `RUN_ID`。核对 `fixture.log`、schema、设备及 bundle。游客核验与业务命令各自持锁，`activity-prepare` 独立运行时不会自动读取 `guest.json`。
+在另一终端激活相同 Python 环境，导出 `TENNIS_API_ENV=development` 并恢复上文环境变量，从本场输出设置 `FIXTURE_FILE` 和 `RUN_ID`。核对 `fixture.log`、schema、设备及 bundle。游客核验与业务命令各自持锁。业务准备必须显式消费本轮收据，入口会在同一设备锁内重新核对设备、Metro、监听 PID 和新鲜游客页面。收据只能消费一次，消费标记同时写入 AutoTest 私有全局 registry 与原收据目录，复制到另一 run 目录也会被拒绝。过期、源码变化、页面变化、监听换主和设备变化都会停止在首个业务动作之前。
 
 ~~~bash
 fixture_flow() {
   python scripts/run_ios_expo_go_fixture_flow.py \
     --app-repo "$APP_REPO" --fixture "$FIXTURE_FILE" --device "$IOS_DEVICE_ID" \
-    --artifacts "$RUN_ARTIFACTS" --stage "$@"
+    --artifacts "$RUN_ARTIFACTS" --stage "$@" \
+    --guest-receipt "$GUEST_READY_DIR/guest-readiness.json"
 }
 ~~~
 

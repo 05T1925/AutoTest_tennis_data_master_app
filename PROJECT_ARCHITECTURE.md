@@ -27,7 +27,7 @@ flowchart TD
 | 边界 | 入口与持久化事实 |
 | --- | --- |
 | 选例 | `single_plan.py` 将变更映射到场景。`doctor` 读取工具与设备快照，`plan` 返回 `execution=not_run`。实际运行另有收据。 |
-| 游客与设备 | `device_lock.py` 按平台和设备跨工作树互斥。`activity_guest.py` 在锁内核对两次 Profile、一次首页及 Metro 身份，输出独立 `guest.json`。当前由调用方在启动业务前核对交接。 |
+| 游客与设备 | `device_lock.py` 按平台和设备跨工作树互斥。`expo_go_readiness.py` 在锁内核对唯一 Booted 设备、Expo Go、Metro bundle 和实际监听 PID、地址、工作目录，受控打开项目并复用 `activity_guest.py` 核对两次游客 Profile 与首页，输出不可覆盖的 `guest-readiness.json`。`activity-prepare --guest-receipt` 在同一锁周期重新核验并一次性消费收据，消费标记由私有全局 registry 和原收据目录的原子文件共同保留。只读回查不会占用正式消费机会。 |
 | 阶段 | `run_ios_expo_go_fixture_flow.py` 逐阶段持锁。`run_single_experiment.py` 在动作前写 `attempt-start.json`，结束后归集 receipt、JUnit、页面树和截图。`run_id` 对应 fixture，`request_id` 对应本场请求，`attempt_id` 对应一次阶段尝试。 |
 | 业务 | 保存与删除各有不可覆盖的意图。`save-binding.json` 关联保存意图摘要与数据库读到的 Activity ID。删除前在“我的”内部训练列表核对 owner、标题、行内按钮和弹窗。底部训练页在该版本读取 mock 数据。 |
 | 到达与状态 | fixture 分开记录认证、消息和 Activity 请求。请求到达、服务端生成响应、客户端看到结果是三个观察点。API 查询目标详情与列表，数据库按唯一行、owner、ID、软删除时间和关联视频数核验。 |

@@ -2,6 +2,12 @@
 
 任务 C 已完成。本文保留配对复跑协议，适用于另行安排的全新实验。运行结论见 [专项验收](ACTIVITY_RECOVERY_ACCEPTANCE.md)。当前任务请使用 [任务 D 提示语](../NEXT_PHASE_EXECUTION_PROMPT.md)。
 
+## 任务 D 完成后的下一阶段
+
+先使用全新隔离 fixture 和新的 run_id，在设备锁内正式消费对应的 guest-readiness.json。核对全局与原目录消费 marker、receipt ID、设备、Metro、页面锚点和请求身份，再进入 activity-prepare。完成 Activity 保存、详情、Profile 内部训练列表回看、确认弹窗和安全删除，保留 API、只读 PostgreSQL、JUnit、hierarchy、截图及独立 cleanup。
+
+正式消费或业务写入结果未知时停止写操作，只做 by-ID 只读恢复和到达计数回查。禁止复制收据到另一 run 后重试，禁止重发保存或删除。真实设备结果必须注明固定 Maestro CLI、脚本化 Agent CLI、Agent MCP、API probe 和数据库 verifier 各自的覆盖范围。
+
 ## 起点
 
 - 工作树 `/Users/lwt/Desktop/AutoTest-activity-recovery-adapter`，分支 `codex/activity-recovery-adapter`。先读 `AGENTS.md`、`docs/ACTIVITY_RECOVERY_ACCEPTANCE.md`、`README.md` 中单设备 fixture 部分和真实入口的 `--help`。核对当前分支、工作区、远端 SHA 与 `29257f050891c3cf46b2fbce267747d7cf83b7da` 的祖先关系，使用含最新交接文档的分支尖端。保留并发工作。主仓及其他专题分支仅供只读对照。
