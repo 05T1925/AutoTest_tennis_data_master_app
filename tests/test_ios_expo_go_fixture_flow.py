@@ -55,6 +55,12 @@ class ExpoGoFixtureFlowTest(unittest.TestCase):
         with self.assertRaisesRegex(FlowError, "allowlisted"):
             flow_environment(fixture(), "arbitrary.yaml", {})
 
+    def test_activity_prepare_requires_guest_receipt_before_device_work(self):
+        with self.assertRaisesRegex(FlowError, "guest_handoff_required"):
+            runner.run(Path("/tmp/app"), Path("/tmp/fixture.json"),
+                       "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA", "activity-prepare", Path("/tmp/run"),
+                       fixture=fixture())
+
     def test_expo_receiver_requires_guest_login_and_empty_chat_without_clearing_host(self):
         flow = FLOWS["message-b-ready"][0].read_text()
         login = FLOWS["message-list-ready"][0].read_text()

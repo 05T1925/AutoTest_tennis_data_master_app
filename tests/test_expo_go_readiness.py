@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -80,21 +83,63 @@ class ExpoGoReadinessTest(unittest.TestCase):
         receipt = self.root / "guest-readiness.json"
         receipt.write_text("{}"); receipt.chmod(0o600)
         handoff = {"receipt_id": f"r-{self.root.name}", "device_id": "d"}
-        first = readiness.consume_guest_handoff(receipt, handoff, run_id="run-a",
-                                                stage="activity-prepare", request_id="req-a")
+        with patch.dict(readiness.os.environ, {"AUTOTEST_GUEST_HANDOFF_REGISTRY": str(self.root / "registry")}):
+            first = readiness.consume_guest_handoff(receipt, handoff, run_id="run-a",
+                                                    stage="activity-prepare", request_id="req-a", attempt_id="att-a")
         self.assertEqual(first["run_id"], "run-a")
         marker = receipt.parent / "guest-readiness-consumed.json"
         self.assertTrue(marker.is_file())
-        with self.assertRaisesRegex(FlowError, "already_consumed"):
-            readiness.consume_guest_handoff(receipt, handoff, run_id="run-b",
-                                            stage="activity-prepare", request_id="req-b")
-        copied = self.root / "copied-run"
-        copied.mkdir()
-        copied_receipt = copied / receipt.name
-        copied_receipt.write_bytes(receipt.read_bytes()); copied_receipt.chmod(0o600)
-        with self.assertRaisesRegex(FlowError, "already_consumed"):
-            readiness.consume_guest_handoff(copied_receipt, handoff, run_id="run-c",
-                                            stage="activity-prepare", request_id="req-c")
+        with patch.dict(readiness.os.environ, {"AUTOTEST_GUEST_HANDOFF_REGISTRY": str(self.root / "registry")}):
+            with self.assertRaisesRegex(FlowError, "already_consumed"):
+                readiness.consume_guest_handoff(receipt, handoff, run_id="run-b",
+                                                stage="activity-prepare", request_id="req-b")
+            copied = self.root / "copied-run"
+            copied.mkdir()
+            copied_receipt = copied / receipt.name
+            copied_receipt.write_bytes(receipt.read_bytes()); copied_receipt.chmod(0o600)
+            with self.assertRaisesRegex(FlowError, "already_consumed"):
+                readiness.consume_guest_handoff(copied_receipt, handoff, run_id="run-c",
+                                                stage="activity-prepare", request_id="req-c")
+
+    def test_registration_state_is_not_deleted_when_local_marker_is_already_present(self):
+        receipt = self.root / "guest-readiness.json"
+        receipt.write_text("{}"); receipt.chmod(0o600)
+        (self.root / "guest-readiness-consumed.json").write_text("partial")
+        with patch.dict(readiness.os.environ, {"AUTOTEST_GUEST_HANDOFF_REGISTRY": str(self.root / "registry")}):
+            with self.assertRaisesRegex(FlowError, "state_unknown"):
+                readiness.register_guest_handoff(receipt, {"receipt_id": "single-sided"},
+                                                 run_id="run", stage="activity-prepare",
+                                                 request_id="request", attempt_id="attempt")
+            marker = readiness._handoff_marker("single-sided")
+            self.assertTrue(marker.exists())
+
+    def test_state_transitions_require_registration_then_dispatch(self):
+        receipt = self.root / "guest-readiness.json"
+        receipt.write_text("{}"); receipt.chmod(0o600)
+        handoff = {"receipt_id": "state-transition", "device_id": "d"}
+        with patch.dict(readiness.os.environ, {"AUTOTEST_GUEST_HANDOFF_REGISTRY": str(self.root / "registry")}):
+            readiness.register_guest_handoff(receipt, handoff, run_id="run", stage="activity-prepare",
+                                             request_id="request", attempt_id="attempt")
+            readiness.update_guest_handoff_state(receipt, "state-transition", state="dispatched")
+            value = readiness.update_guest_handoff_state(receipt, "state-transition", state="confirmed")
+        self.assertEqual(value["state"], "confirmed")
+
+    def test_two_subprocesses_allow_only_one_formal_registration(self):
+        receipt = self.root / "guest-readiness.json"
+        receipt.write_text("{}"); receipt.chmod(0o600)
+        registry = self.root / "registry"
+        code = ("from pathlib import Path; from scripts.expo_go_readiness import register_guest_handoff; "
+                "register_guest_handoff(Path(__import__('sys').argv[1]), {'receipt_id':'subprocess-r'}, "
+                "run_id='run', stage='activity-prepare', request_id=__import__('sys').argv[2], "
+                "attempt_id='attempt'); print('ok')")
+        environment = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]),
+                           AUTOTEST_GUEST_HANDOFF_REGISTRY=str(registry))
+        processes = [subprocess.Popen([sys.executable, "-c", code, str(receipt), f"request-{index}"],
+                                      env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                     for index in range(2)]
+        results = [process.communicate(timeout=10) for process in processes]
+        self.assertEqual(sum(result[0].strip() == "ok" for result in results), 1)
+        self.assertEqual(sum("guest_handoff_already_consumed" in result[1] for result in results), 1)
 
     def test_manifest_digest_can_change_while_bundle_identity_stays_stable(self):
         before = {"sdk_version": "54.0.0", "project_root": "/app", "bundle_sha256": "b",

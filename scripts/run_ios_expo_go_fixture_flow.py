@@ -498,7 +498,8 @@ def activity_proof(fixture, stage, folder, activity_id):
     return activity_id
 
 
-def execute_stage(recorder, stage, fixture, env, identity, save_dir, activity_id, open_prompt):
+def execute_stage(recorder, stage, fixture, env, identity, save_dir, activity_id, open_prompt,
+                  guest_receipt=None, guest_handoff=None):
     device = identity["device_id"]
     flow = FLOWS[stage][0]
     flow_env = flow_environment(fixture, stage, env)
@@ -509,6 +510,21 @@ def execute_stage(recorder, stage, fixture, env, identity, save_dir, activity_id
     receipt.update(recorder.begin_attempt(stage, flow, stage_dir=directory, identity=receipt))
     started = time.monotonic()
     try:
+        if stage == "activity-prepare":
+            if guest_receipt is None or guest_handoff is None:
+                raise FlowError("guest_handoff_required")
+            from scripts.expo_go_readiness import register_guest_handoff, update_guest_handoff_state
+            registration = register_guest_handoff(
+                Path(guest_receipt), guest_handoff, run_id=receipt["run_id"], stage=stage,
+                request_id=receipt["request_id"], attempt_id=receipt["attempt_id"],
+            )
+            receipt["guest_handoff"] = registration
+            write_private(recorder.run_dir / "guest-handoff.json", {
+                "receipt_path": str(Path(guest_receipt).expanduser().resolve()),
+                "receipt_sha256": hashlib.sha256(Path(guest_receipt).read_bytes()).hexdigest(),
+                "recheck": guest_handoff, "registration": registration,
+            })
+            update_guest_handoff_state(Path(guest_receipt), registration["receipt_id"], state="dispatched")
         if stage == "activity-open-training":
             _, tree = capture_hierarchy(device, directory / "profile.json", flow_env)
             require_profile_training_tab(tree, fixture["run_id"])
@@ -523,6 +539,12 @@ def execute_stage(recorder, stage, fixture, env, identity, save_dir, activity_id
             # allowlisted flow when no explicit stage is supplied.
             summary = run_maestro(flow, directory, flow_env, device)
             receipt["junit_summary"] = summary
+            if stage == "activity-prepare" and summary["status"] == "passed":
+                from scripts.expo_go_readiness import update_guest_handoff_state
+                confirmed = update_guest_handoff_state(
+                    Path(guest_receipt), guest_handoff["receipt_id"], state="confirmed",
+                    extra={"junit": artifact_reference(directory / "junit.xml")})
+                write_private(recorder.run_dir / "guest-handoff-state.json", confirmed)
         if stage == "activity-save-detail" or (stage == "activity-delete" and summary["status"] == "passed"):
             receipt["activity_id"] = activity_proof(fixture, stage, directory, activity_id)
         require_single_booted_simulator(device, flow_env)
@@ -552,6 +574,8 @@ def run(app_repo: Path, fixture_path: Path, device: str, stage: str, artifacts_r
         guest_receipt=None) -> tuple[int, Path]:
     if stage not in FLOWS and stage != "message-unread":
         raise FlowError("flow_not_allowlisted")
+    if stage == "activity-prepare" and guest_receipt is None:
+        raise FlowError("guest_handoff_required")
     if guest_receipt is not None and stage != "activity-prepare":
         raise FlowError("guest_handoff_only_for_activity_prepare")
     device = validate_device("ios", device)
@@ -611,11 +635,8 @@ def run(app_repo: Path, fixture_path: Path, device: str, stage: str, artifacts_r
                 from scripts.expo_go_readiness import verify_guest_handoff
                 handoff_dir = artifacts_root / "guest-handoff-recheck"
                 handoff = verify_guest_handoff(Path(guest_receipt), app_repo, device, env, handoff_dir)
-                from scripts.expo_go_readiness import consume_guest_handoff
-                consume_guest_handoff(
-                    Path(guest_receipt), handoff, run_id=fixture["run_id"], stage=stage,
-                    request_id=f"{fixture['run_id']}:{stage}",
-                )
+            elif stage == "activity-prepare":
+                raise FlowError("guest_handoff_required")
             identity = {
                 "run_id": fixture["run_id"], "schema": fixture["schema"], "simulator": installed,
                 "device_alias": env.get("IOS_DEVICE_ALIAS", installed["name"]), "device_id": device,
@@ -637,7 +658,8 @@ def run(app_repo: Path, fixture_path: Path, device: str, stage: str, artifacts_r
                     autotest_commit=identity["autotest_commit"], reused_save=save_dir, simulator=installed)
 
             def run_stage(name):
-                return execute_stage(recorder, name, fixture, env, identity, save_dir, activity_id, open_prompt)
+                return execute_stage(recorder, name, fixture, env, identity, save_dir, activity_id, open_prompt,
+                                     guest_receipt=guest_receipt, guest_handoff=handoff)
 
             if task == UNREAD:
                 return run_unread(run_stage, recorder, artifacts_root, fixture, fixture_path, env, device)

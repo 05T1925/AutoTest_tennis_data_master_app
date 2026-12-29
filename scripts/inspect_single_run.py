@@ -229,6 +229,7 @@ class Checks:
         self.run_id = archive.run_id
         self.identity = {"run_id": self.run_id, "schema": "test_mobile_" + self.run_id}
         self.task = self.m.get("task")
+        self.guest_handoff_required = bool(self.m.get("guest_handoff_required"))
         self.folders = {}
         self.cleanup_receipt = None
 
@@ -377,6 +378,22 @@ class Checks:
         sequence = self.verify_attempts()
         allowed = {ACTIVITY: ACTIVITY_STAGES, UNREAD: UNREAD_STAGES, FOREGROUND: MESSAGE_STAGES}[self.task]
         if self.task == ACTIVITY:
+            if self.guest_handoff_required and not self.m.get("reused_save"):
+                require("guest-handoff.json" in self.archive.index, "Guest handoff archive missing.")
+                require("guest-handoff-state.json" in self.archive.index, "Guest handoff confirmation missing.")
+                handoff = self.archive.read_json("guest-handoff.json")
+                state = self.archive.read_json("guest-handoff-state.json")
+                require(handoff.get("registration", {}).get("run_id") == self.run_id,
+                        "Guest handoff run mismatch.")
+                require(handoff.get("registration", {}).get("request_id") == self.m["request_id"],
+                        "Guest handoff request mismatch.")
+                require(state.get("state") == "confirmed"
+                        and state.get("run_id") == self.run_id
+                        and state.get("request_id") == self.m["request_id"],
+                        "Guest handoff was not confirmed.")
+                first = self.m["stages"][0] if self.m["stages"] else {}
+                require(handoff.get("registration", {}).get("attempt_id") == first.get("attempt_id"),
+                        "Guest handoff attempt mismatch.")
             if self.m.get("reused_save"):
                 require(not any(item["stage"] in ACTIVITY_STAGES[:2] for item in self.m["stages"]),
                         "Reused saves cannot repeat preparation or saving.")

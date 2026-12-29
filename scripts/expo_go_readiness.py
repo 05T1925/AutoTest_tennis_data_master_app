@@ -15,7 +15,7 @@ from adapters.tennis_backend.local_network import matching_network
 from scripts.activity_delete import FlowError
 from scripts.activity_guest import check_guest
 from scripts.artifact_hash import sha256_path
-from scripts.device_lock import claim_devices, device_fds
+from scripts.device_lock import claim_devices, device_fds, lock_root
 from scripts.run_ios_expo_go_fixture_flow import ROOT, metro_identity, run_maestro, simulator_identity, write_private
 
 SCHEMA = "expo_go_guest_handoff_v1"
@@ -125,25 +125,51 @@ def _validate_receipt(receipt: dict, path: Path) -> None:
         raise FlowError("guest_handoff_permissions")
 
 
-def consume_guest_handoff(receipt_path: Path, handoff: dict, *, run_id: str, stage: str,
-                          request_id: str) -> dict:
+def _handoff_registry() -> Path:
+    configured = os.environ.get("AUTOTEST_GUEST_HANDOFF_REGISTRY")
+    root = Path(configured).expanduser().absolute() if configured else lock_root() / "guest-handoff-v1"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = root.lstat()
+    if root.is_symlink() or not root.is_dir() or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise FlowError("guest_handoff_registry_permissions")
+    return root
+
+
+def _handoff_marker(receipt_id: str) -> Path:
+    return _handoff_registry() / (hashlib.sha256(receipt_id.encode()).hexdigest() + ".json")
+
+
+def _read_marker(path: Path) -> dict:
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, ValueError):
+        raise FlowError("guest_handoff_state_unknown") from None
+    if not isinstance(value, dict) or value.get("state") not in {"registered", "dispatched", "confirmed"}:
+        raise FlowError("guest_handoff_state_unknown")
+    return value
+
+
+def register_guest_handoff(receipt_path: Path, handoff: dict, *, run_id: str, stage: str,
+                           request_id: str, attempt_id: str) -> dict:
+    """Reserve one receipt globally before the first formal preparation action."""
     """Atomically reserve the immutable receipt directory for one formal consumer."""
     receipt_path = receipt_path.expanduser().resolve()
     receipt_id = handoff.get("receipt_id")
-    if not isinstance(receipt_id, str) or not receipt_id:
+    if (not isinstance(receipt_id, str) or not receipt_id or not isinstance(run_id, str)
+            or not isinstance(request_id, str) or not isinstance(attempt_id, str)):
         raise FlowError("guest_handoff_identity_missing")
-    registry = ROOT / "artifacts" / ".guest-readiness-consumed"
-    registry.mkdir(mode=0o700, parents=True, exist_ok=True)
-    marker = registry / (hashlib.sha256(receipt_id.encode()).hexdigest() + ".json")
+    marker = _handoff_marker(receipt_id)
     sibling_marker = receipt_path.parent / "guest-readiness-consumed.json"
     payload = {
-        **handoff, "run_id": run_id, "stage": stage, "request_id": request_id,
-        "receipt_path": str(receipt_path), "consumed_at": time.time(),
+        **handoff, "state": "registered", "run_id": run_id, "stage": stage,
+        "request_id": request_id, "attempt_id": attempt_id,
+        "receipt_path": str(receipt_path), "registered_at": time.time(),
     }
     encoded = (json.dumps(payload, ensure_ascii=True, sort_keys=True) + "\n").encode()
     try:
         fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     except FileExistsError:
+        _read_marker(marker)
         raise FlowError("guest_handoff_already_consumed") from None
     try:
         with os.fdopen(fd, "wb") as stream:
@@ -156,18 +182,48 @@ def consume_guest_handoff(receipt_path: Path, handoff: dict, *, run_id: str, sta
             stream.flush()
             os.fsync(stream.fileno())
     except FileExistsError:
-        try:
-            marker.unlink()
-        except OSError:
-            pass
-        raise FlowError("guest_handoff_already_consumed") from None
+        raise FlowError("guest_handoff_state_unknown") from None
     except Exception:
-        try:
-            marker.unlink()
-        except OSError:
-            pass
-        raise
+        raise FlowError("guest_handoff_state_unknown") from None
     return payload
+
+
+def update_guest_handoff_state(receipt_path: Path, receipt_id: str, *, state: str,
+                               extra: dict | None = None) -> dict:
+    if state not in {"dispatched", "confirmed"}:
+        raise FlowError("guest_handoff_state_invalid")
+    marker = _handoff_marker(receipt_id)
+    current = _read_marker(marker)
+    if state == "dispatched" and current["state"] != "registered":
+        raise FlowError("guest_handoff_state_unknown")
+    if state == "confirmed" and current["state"] != "dispatched":
+        raise FlowError("guest_handoff_state_unknown")
+    payload = {**current, **(extra or {}), "state": state, state + "_at": time.time()}
+    encoded = (json.dumps(payload, ensure_ascii=True, sort_keys=True) + chr(10)).encode()
+    temporary = marker.with_name(marker.name + ".tmp-" + str(os.getpid()))
+    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, marker)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise FlowError("guest_handoff_state_unknown") from None
+    sibling = receipt_path.expanduser().resolve().parent / "guest-readiness-consumed.json"
+    if not sibling.is_file() or sibling.is_symlink():
+        raise FlowError("guest_handoff_state_unknown")
+    sibling.write_bytes(encoded)
+    os.chmod(sibling, 0o600)
+    return payload
+
+
+def consume_guest_handoff(receipt_path: Path, handoff: dict, *, run_id: str, stage: str,
+                          request_id: str, attempt_id: str = "compatibility-attempt") -> dict:
+    """Compatibility wrapper for callers that only need the registration boundary."""
+    return register_guest_handoff(receipt_path, handoff, run_id=run_id, stage=stage,
+                                  request_id=request_id, attempt_id=attempt_id)
 
 
 def verify_guest_handoff(receipt_path: Path, app_repo: Path, device: str, env: dict,

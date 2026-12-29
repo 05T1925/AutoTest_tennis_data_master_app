@@ -138,6 +138,7 @@ class RunRecorder:
                     "delete": {"intent": "delete-intent.json", "operation": "delete"},
                 },
             }
+            manifest["guest_handoff_required"] = not bool(reused_save)
         path = run_dir / "manifest.json"
         if reused_save:
             _bind_save(manifest, reused_save)
