@@ -1,10 +1,16 @@
 appId: host.exp.Exponent
 name: Enter the guest Profile for handoff
 ---
-- assertVisible: '^推荐$'
-- tapOn:
-    text: '^我的, tab, 5 of 5$'
-    retryTapIfNoChange: false
+- extendedWaitUntil:
+    visible: '^(推荐|登录后使用我的页)$'
+    timeout: 30000
+- runFlow:
+    when:
+      visible: '^推荐$'
+    commands:
+      - tapOn:
+          text: '^我的, tab, 5 of 5$'
+          retryTapIfNoChange: false
 - extendedWaitUntil:
     visible: '^登录后使用我的页$'
     timeout: 30000
