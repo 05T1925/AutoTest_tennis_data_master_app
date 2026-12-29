@@ -21,7 +21,8 @@ from scripts.run_ios_expo_go_fixture_flow import ROOT, metro_identity, run_maest
 SCHEMA = "expo_go_guest_handoff_v1"
 REQUIRED_SOURCES = (
     "scripts/expo_go_readiness.py", "scripts/activity_guest.py",
-    "maestro/ios-expo-go-readiness-bootstrap.yaml", "maestro/ios-expo-go-readiness-home.yaml",
+    "maestro/ios-expo-go-readiness-bootstrap.yaml", "maestro/ios-expo-go-readiness-profile.yaml",
+    "maestro/ios-expo-go-readiness-home.yaml",
     "scripts/ios-target.cjs",
 )
 
@@ -177,6 +178,11 @@ def create_guest_handoff(app_repo: Path, device: str, output: Path, env: dict) -
                                 "expo-go-readiness-bootstrap")
         if bootstrap["status"] != "passed":
             raise FlowError("expo_go_bootstrap_failed")
+        profile = run_maestro(ROOT / "maestro/ios-expo-go-readiness-profile.yaml",
+                              evidence / "profile-navigation", env, device,
+                              "expo-go-readiness-profile")
+        if profile["status"] != "passed":
+            raise FlowError("expo_go_profile_navigation_failed")
         check_guest(device, evidence, env)
         after = listener_snapshot(port, app_repo / "app", env)
         _same_listener(listener, after)

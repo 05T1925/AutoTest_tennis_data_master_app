@@ -74,6 +74,12 @@ class ExpoGoReadinessTest(unittest.TestCase):
         self.assertNotIn("point:", flow)
         self.assertIn("^推荐$", flow)
 
+    def test_profile_navigation_is_semantic_and_does_not_login(self):
+        flow = (readiness.ROOT / "maestro/ios-expo-go-readiness-profile.yaml").read_text()
+        self.assertIn("我的, tab, 5 of 5", flow)
+        self.assertIn("登录后使用我的页", flow)
+        self.assertNotIn("inputText", flow)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -53,6 +53,7 @@ FLOWS = {
 
 MAESTRO_TIMEOUTS = {
     "expo-go-readiness-bootstrap": 180,
+    "expo-go-readiness-profile": 120,
     "activity-prepare": 420,
     "activity-save-detail": 420,
     "activity-open-profile": 180,
